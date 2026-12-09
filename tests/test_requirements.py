@@ -1,0 +1,251 @@
+"""Section 4: the requirements not already covered by every case (support.check covers 1, 2 and 3)."""
+
+import os
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
+
+import pytest
+from support import SRC, env, files, overlay, probe, setuptools
+
+from pep660_static import _startup, build, links
+from pep660_static.__main__ import main
+
+
+def installed(tmp: Path) -> Path:
+    """A site-packages folder with one setuptools editable install, overlay built and settled."""
+    repo = files(tmp / "repo", {"psix/__init__.py": "", "psix/m.py": ""})
+    sp = tmp / "sp"
+    sp.mkdir()
+    setuptools(sp, "psix", {"psix": f"{repo}/psix"})
+    probe(sp, [])
+    assert probe(sp, []).stderr == "" and not _startup.stale(str(sp))
+    return sp
+
+
+def generation(sp: Path) -> str:
+    return os.readlink(sp / "_pep660_static")
+
+
+# ---- 4: start-up never fails and prints nothing -------------------------------------------------
+
+
+def test_errors_are_swallowed_and_previous_state_kept(tmp_path: Path) -> None:
+    sp = installed(tmp_path)
+    old = generation(sp)
+    files(tmp_path / "repo", {"new/__init__.py": ""})
+    setuptools(sp, "pnew", {"pnew": f"{tmp_path}/repo/new"})
+    (sp / "_pep660_static.d/gen-blocker").mkdir()
+    os.chmod(sp / "_pep660_static.d", 0o500)  # the rebuild cannot write
+    try:
+        quiet = probe(sp, ["psix", "pnew"], debug=False)
+        assert quiet.stderr == "" and generation(sp) == old
+        assert quiet.path.index(str(sp / "_pep660_static/main")) == quiet.path.index(str(sp)) + 1
+        assert "Traceback" in probe(sp, [], debug=True).stderr
+    finally:
+        os.chmod(sp / "_pep660_static.d", 0o700)
+
+
+def test_disable_skips_rebuilding(tmp_path: Path) -> None:
+    sp = installed(tmp_path)
+    old = generation(sp)
+    setuptools(sp, "pnew", {"pnew": f"{tmp_path}/repo/psix"})
+    probe(sp, [], PEP660_STATIC_DISABLE="1")
+    assert generation(sp) == old and _startup.stale(str(sp))
+    probe(sp, [])
+    assert generation(sp) != old and "pnew" in overlay(sp)
+
+
+def test_package_removed_but_startup_files_left(tmp_path: Path) -> None:
+    sp = installed(tmp_path)
+    script = "import site, sys; site.addsitedir(sys.argv[1]); print(sys.path)"
+    run = subprocess.run([sys.executable, "-B", "-I", "-S", "-c", script, str(sp)], capture_output=True, text=True, env=env())
+    assert run.returncode == 0 and run.stderr == ""  # 00 line: package not found, silent
+    assert str(sp / "_pep660_static/main") in run.stdout
+    (sp / "00_pep660_static.pth").unlink()  # pip removed the package; the generated 01 file stays
+    run = subprocess.run([sys.executable, "-B", "-I", "-S", "-c", script, str(sp)], capture_output=True, text=True, env=env())
+    assert run.stderr == "" and str(sp / "_pep660_static/main") not in run.stdout  # not importable by Python
+
+
+# ---- 5: start-up is cheap ------------------------------------------------------------------------
+
+
+def test_fresh_start_imports_nothing_beyond_os_and_sys(tmp_path: Path) -> None:
+    sp = installed(tmp_path)
+    script = ("import os, sys; sys.path.insert(0, sys.argv[2]); before = set(sys.modules); import pep660_static._startup as s;"
+              "s.startup(sys.argv[1]); print(sorted(set(sys.modules) - before))")  # fmt: skip
+    run = subprocess.run([sys.executable, "-B", "-I", "-S", "-c", script, str(sp), str(SRC)], capture_output=True, text=True, env=env())
+    assert eval(run.stdout) == ["atexit", "pep660_static", "pep660_static._startup"]
+    assert not _startup.stale(str(sp))
+
+
+# ---- 6: always fresh -----------------------------------------------------------------------------
+
+
+def test_new_install_and_source_folder_change_rebuild(tmp_path: Path) -> None:
+    sp = installed(tmp_path)
+    files(tmp_path / "repo", {"other/__init__.py": ""})
+    setuptools(sp, "pother", {"pother": f"{tmp_path}/repo/other"})
+    assert probe(sp, ["pother"]).stderr == "" and "pother" in overlay(sp)
+    # a merged folder's listing is watched
+    one = files(tmp_path / "one", {"acme/a.py": ""})
+    two = files(tmp_path / "two", {"acme/b.py": ""})
+    setuptools(sp, "pacme", {}, {"acme": [f"{one}/acme", f"{two}/acme"]})
+    probe(sp, [])
+    files(two, {"acme/c.py": ""})
+    assert _startup.stale(str(sp))
+    probe(sp, [])
+    assert (sp / "_pep660_static/main/acme/c.py").exists()
+    # uninstall
+    (sp / "__editable__.pother-0.1.0.pth").unlink()
+    probe(sp, [])
+    assert "pother" not in overlay(sp)
+
+
+def test_file_added_in_linked_package_shows_without_rebuild(tmp_path: Path) -> None:
+    sp = installed(tmp_path)
+    old = generation(sp)
+    files(tmp_path / "repo", {"psix/added.py": ""})
+    assert not _startup.stale(str(sp)) and generation(sp) == old
+    assert (sp / "_pep660_static/main/psix/added.py").exists()
+
+
+def test_installer_inside_python_is_seen_at_exit(tmp_path: Path) -> None:
+    sp = installed(tmp_path)
+    files(tmp_path / "repo", {"late/__init__.py": ""})
+    script = textwrap.dedent(f"""
+        import sys; sys.path.insert(0, {str(SRC)!r})
+        import site; site.addsitedir({str(sp)!r})
+        sys.path.insert(0, {str(Path(__file__).parent)!r})
+        import support, pathlib
+        support.setuptools(pathlib.Path({str(sp)!r}), "plate", {{"plate": {str(tmp_path / "repo/late")!r}}})
+    """)
+    run = subprocess.run([sys.executable, "-B", "-I", "-S", "-c", script], capture_output=True, text=True,
+                         env=env(PEP660_STATIC_DEBUG="1"))  # fmt: skip
+    assert run.returncode == 0 and run.stderr == ""
+    assert "plate" in overlay(sp)  # rebuilt at exit, before any other start
+
+
+def test_editor_replacing_a_file_is_seen(tmp_path: Path) -> None:
+    one = files(tmp_path / "one", {"acme/a.py": "x = 1\n"})
+    two = files(tmp_path / "two", {"acme/b.py": ""})
+    sp = tmp_path / "sp"
+    sp.mkdir()
+    setuptools(sp, "pacme", {}, {"acme": [f"{one}/acme", f"{two}/acme"]})
+    probe(sp, [])
+    probe(sp, [])
+    tmp = one / "acme/a.py.new"
+    tmp.write_text("x = 2\n")
+    os.replace(tmp, one / "acme/a.py")  # a new file, not the hard link's original inode
+    probe(sp, [])
+    assert (sp / "_pep660_static/main/acme/a.py").read_text() == "x = 2\n"
+
+
+# ---- 7: safe under concurrency -------------------------------------------------------------------
+
+
+def test_concurrent_starts(tmp_path: Path) -> None:
+    sp = installed(tmp_path)
+    setuptools(sp, "pnew", {"pnew": f"{tmp_path}/repo/psix"})
+    script = "import sys; sys.path.insert(0, sys.argv[2]); import site; site.addsitedir(sys.argv[1])"
+    cmd = [sys.executable, "-B", "-I", "-S", "-c", script, str(sp), str(SRC)]
+    procs = [subprocess.Popen(cmd, stderr=subprocess.PIPE, text=True, env=env(PEP660_STATIC_DEBUG="1")) for _ in range(8)]
+    for p in procs:
+        _, err = p.communicate()
+        assert p.returncode == 0 and err == ""
+    assert "pnew" in overlay(sp) and not _startup.stale(str(sp))
+    assert len([n for n in os.listdir(sp / "_pep660_static.d") if n.startswith("gen-")]) == 1
+
+
+def test_locked_rebuild_keeps_previous_result(tmp_path: Path) -> None:
+    sp = installed(tmp_path)
+    old = generation(sp)
+    setuptools(sp, "pnew", {"pnew": f"{tmp_path}/repo/psix"})
+    with links.lock(str(sp / "_pep660_static.d/lock")) as locked:
+        assert locked
+        result = probe(sp, ["psix"])
+        assert result.stderr == "" and generation(sp) == old and _startup.stale(str(sp))
+        assert str(sp / "_pep660_static/main") in result.path
+        assert not build.refresh(str(sp))
+
+
+# ---- 8: links on every system --------------------------------------------------------------------
+
+
+def test_link_fallback_chain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(links, "_symlinks", False)
+    src = files(tmp_path / "src", {"f.py": "x", "d/g.py": ""})
+    assert links.link(str(src / "f.py"), str(tmp_path / "f.py"))  # hard link: watch the original
+    assert os.path.samefile(src / "f.py", tmp_path / "f.py")
+    assert not links.link(str(src / "d"), str(tmp_path / "d"))  # junction (simulated)
+    monkeypatch.setattr(os, "link", lambda *a: (_ for _ in ()).throw(OSError("cross-device")))
+    assert links.link(str(src / "f.py"), str(tmp_path / "copy.py"))  # copy
+    assert (tmp_path / "copy.py").read_text() == "x"
+    gen1, gen2 = files(tmp_path / "g1", {"a": ""}), files(tmp_path / "g2", {"b": ""})
+    links.switch(str(gen1), str(tmp_path / "current"))
+    links.switch(str(gen2), str(tmp_path / "current"))
+    assert os.listdir(tmp_path / "current") == ["b"]
+    links.remove(str(tmp_path / "current"))
+    links.remove(str(tmp_path / "d"))
+    assert (src / "d/g.py").exists() and (gen2 / "b").exists()  # never followed
+
+
+def test_symlink_refused_once_is_not_retried(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(links, "_symlinks", True)
+    calls: list[str] = []
+
+    def refuse(src: str, dst: str, target_is_directory: bool = False) -> None:
+        calls.append(dst)
+        raise OSError("privilege not held")
+
+    monkeypatch.setattr(os, "symlink", refuse)
+    monkeypatch.setattr(links, "_junction", lambda src, dst: os.mkdir(dst))
+    f = files(tmp_path / "src", {"f.py": ""}) / "f.py"
+    links.link(str(f), str(tmp_path / "a.py"))
+    links.link(str(f), str(tmp_path / "b.py"))
+    assert len(calls) == 1 and not links._symlinks
+
+
+def test_replace_retries_while_file_is_held(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    real, tries = os.replace, []
+
+    def busy(src: str, dst: str) -> None:
+        tries.append(src)
+        if len(tries) < 3:
+            raise PermissionError("in use")
+        real(src, dst)
+
+    monkeypatch.setattr(os, "replace", busy)
+    links.write(str(tmp_path / "f.pth"), "x\n")
+    assert len(tries) == 3 and (tmp_path / "f.pth").read_text() == "x\n"
+
+
+# ---- 9: the .start entry point finds the right folder ---------------------------------------------
+
+
+def test_start_entry_point_needs_the_dist_info(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    src = files(tmp_path / "src", {"00_pep660_static.start": "", "pep660_static/__init__.py": ""})
+    sp = files(tmp_path / "sp", {"00_pep660_static.start": "", "pep660_static-0.1.0.dist-info/RECORD": ""})
+    seen: list[str] = []
+    monkeypatch.setattr(_startup, "startup", seen.append)
+    monkeypatch.setattr(sys, "path", [str(src), "", str(sp)])
+    _startup.start()
+    assert seen == [str(sp)]
+
+
+# ---- 10: command line ----------------------------------------------------------------------------
+
+
+def test_command_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    sp = installed(tmp_path)
+    assert main(["status", "--site", str(sp)]) == 0
+    assert "state: fresh" in capsys.readouterr().out
+    assert main(["refresh", "--site", str(sp)]) == 0
+    assert "main: psix" in capsys.readouterr().out
+    assert main(["clean", "--site", str(sp)]) == 0
+    generated = {"01_pep660_static.pth", "_pep660_static", "_pep660_static.d"}
+    assert not generated & set(os.listdir(sp))
+    run = subprocess.run([sys.executable, "-m", "pep660_static", "--site", str(sp)], capture_output=True, text=True,
+                         env=env(PYTHONPATH=str(SRC)))  # fmt: skip
+    assert run.returncode == 0 and "state: stale" in run.stdout

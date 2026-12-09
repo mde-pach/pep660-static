@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 4 * * 1"  # weekly: new releases of Python, installers and build backends
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: tests ${{ matrix.os }} py${{ matrix.python }} ${{ matrix.links }}
+    runs-on: ${{ matrix.os }}
+    # Windows support is written but has never run on Windows: report it without failing the run yet
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+        links: [symlink, fallback]  # fallback: as if symbolic links were refused (junctions, hard links)
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: pytest
+        shell: bash
+        env:
+          PEP660_STATIC_LINKS: ${{ matrix.links == 'fallback' && 'fallback' || '' }}
+        run: uv run --isolated --python ${{ matrix.python }} --with pytest -- pytest -q -p no:cacheprovider
+
+  typing:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: mypy --strict (package and tests)
+        run: uv run --isolated --with mypy --with pytest -- mypy
+      - name: mypy --strict (matrix)
+        working-directory: matrix
+        run: uv run mypy --strict cases.py env.py run.py score.py
+
+  matrix:
+    # every layout x installer x tool, judged against Python and a normal install
+    if: github.event_name != 'pull_request'
+    name: tool matrix ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: tools
+        working-directory: matrix
+        run: uv sync
+      - name: run
+        working-directory: matrix
+        run: |
+          git config --global user.name matrix
+          git config --global user.email matrix@example.invalid
+          uv run python run.py --jobs 4
+      - name: score
+        working-directory: matrix
+        run: |
+          uv run python score.py
+          cat results/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrix-${{ matrix.os }}
+          path: matrix/results/
+      - name: no failing check
+        working-directory: matrix
+        run: grep -q "No failing check" results/summary.md

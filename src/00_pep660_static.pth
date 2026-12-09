@@ -1,0 +1,1 @@
+import importlib.util as u; u.find_spec('pep660_static') and __import__('pep660_static._startup')._startup.startup(sitedir)

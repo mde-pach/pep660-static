@@ -1,0 +1,374 @@
+"""Shared pieces of the matrix: environments, installs, what Python imports, and running the tools.
+
+Every tool is pinned in `matrix/pyproject.toml` and run from this folder's own environment, never from
+the environment under test (that is how people run globally installed tools).
+"""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import tomllib
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+from cases import SETUPTOOLS_LEGACY, Fixture, Frontend
+
+HERE = Path(__file__).resolve().parent
+BIN = HERE / ".venv" / "bin"
+UV = str(BIN / "uv")
+RESULTS = HERE / "results"
+
+Json = dict[str, Any]
+
+
+def clean_env(**extra: str) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items()
+           if k not in {"VIRTUAL_ENV", "CONDA_PREFIX", "PYTHONPATH", "PYTHONHOME", "UV_PROJECT_ENVIRONMENT", "MYPYPATH"}}
+    env.update(extra)
+    return env
+
+
+@dataclass
+class Proc:
+    cmd: list[str]
+    code: int
+    out: str
+    err: str
+
+
+def sh(cmd: list[str], cwd: Path, env: dict[str, str] | None = None, timeout: int = 900) -> Proc:
+    p = subprocess.run(cmd, cwd=cwd, env=env or clean_env(), capture_output=True, text=True, timeout=timeout)
+    return Proc(cmd, p.returncode, p.stdout, p.stderr)
+
+
+def tool_versions() -> dict[str, str]:
+    return {t: sh([str(BIN / t), "--version"], HERE).out.strip().splitlines()[-1]
+            for t in ("uv", "ty", "pyright", "basedpyright", "mypy", "ruff")}
+
+
+# ---------------------------------------------------------------------------- the project on disk
+
+
+@dataclass
+class Work:
+    root: Path
+    repo: Path      # the project, as installed
+    consumer: Path  # a separate app using the same environment
+
+
+def write_case(fx: Fixture, prefix: str) -> Work:
+    root = Path(tempfile.mkdtemp(prefix=f"{prefix}-{fx.id.replace('@', '-')}-", dir=os.environ.get("MATRIX_WORK")))
+    repo = root / fx.repo_dirname
+    if fx.repo_link:  # the project is reached through a link to its real folder
+        real = root / "disk" / fx.repo_dirname
+        real.mkdir(parents=True)
+        repo.symlink_to(real, target_is_directory=True)
+    for rel, text in fx.files.items():
+        f = repo / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+    (repo / "tests").mkdir(exist_ok=True)
+    (repo / "tests" / "test_check.py").write_text(check_file(fx))
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)  # real projects are git repositories
+    consumer = root / "consumer"
+    (consumer / "tests").mkdir(parents=True)
+    (consumer / "tests" / "test_check.py").write_text(check_file(fx))
+    for name, text in fx.consumer_files.items():
+        (consumer / name).parent.mkdir(parents=True, exist_ok=True)
+        (consumer / name).write_text(text)
+    return Work(root, repo, consumer)
+
+
+def done(work: Work) -> None:
+    if not os.environ.get("MATRIX_KEEP"):
+        shutil.rmtree(work.root, ignore_errors=True)
+
+
+def listing(folder: Path) -> dict[str, int]:
+    """Every file and folder with its modification time (bytecode caches left out)."""
+    out: dict[str, int] = {}
+    for p in folder.rglob("*"):
+        if "__pycache__" in p.parts:
+            continue
+        try:
+            out[str(p.relative_to(folder))] = p.lstat().st_mtime_ns
+        except OSError:
+            pass
+    return out
+
+
+# ---------------------------------------------------------------------------- environment and installs
+
+
+@dataclass
+class Env:
+    python: Path
+    site: Path
+    is_venv: bool
+    root: Path  # venv folder or base Python prefix
+
+    @property
+    def target(self) -> str:
+        """How tools are pointed at it: the venv folder, or the base interpreter."""
+        return str(self.root if self.is_venv else self.python)
+
+
+def make_env(work: Path, frontend: Frontend, version: str) -> Env:
+    if frontend == "uv-system":  # a base Python of its own, not a venv
+        inst = work / "base-python"
+        sh([UV, "python", "install", version, "--install-dir", str(inst), "--no-bin"], work)
+        found = sorted(inst.glob("cpython-*/bin/python3"))
+        if not found:
+            raise RuntimeError(f"no base python in {inst}")
+        py = found[0]
+        root = py.parent.parent
+        is_venv = False
+    else:
+        root = work / "venv"
+        sh([UV, "venv", "-q", "--python", version, str(root)], work)
+        py = root / "bin" / "python"
+        is_venv = True
+    site = sh([str(py), "-I", "-c", "import sysconfig; print(sysconfig.get_paths()['purelib'])"], work).out.strip()
+    return Env(py, Path(site), is_venv, root)
+
+
+def _pip(env: Env, *args: str) -> list[str]:
+    return [UV, "pip", "install", "-q", "--python", str(env.python),
+            *([] if env.is_venv else ["--system", "--break-system-packages"]), *args]
+
+
+def prepare(fx: Fixture, frontend: Frontend, repo: Path, env: Env, work: Path) -> None:
+    """Build tools and regular (not editable) installs the case needs first."""
+    pre = list(fx.preinstall) + ([SETUPTOOLS_LEGACY] if frontend == "setup-develop" else [])
+    if pre:
+        sh(_pip(env, *pre), work)
+    if fx.regular_targets:
+        p = sh(_pip(env, *[str(repo / t) for t in fx.regular_targets]), work)
+        if p.code != 0:
+            raise RuntimeError(f"regular install failed: {(p.err or p.out)[-1500:]}")
+
+
+def install_editable(fx: Fixture, frontend: Frontend, work: Work, env: Env) -> Proc | None:
+    """Install the case editable with the real installer and build backend."""
+    repo = work.repo
+    cs = [a for k, v in fx.config_settings.items() for a in ("--config-settings", f"{k}={v}")]
+    targets = [str(repo / t) for t in fx.install_targets]
+    editables = [a for t in targets for a in ("-e", t)]
+    nbi = ["--no-build-isolation"] if fx.no_build_isolation else []
+    active = clean_env(PATH=f"{env.python.parent}{os.pathsep}{os.environ['PATH']}")
+    if frontend == "none":
+        p = None
+    elif frontend in ("pip", "pip-vcs"):
+        sh([UV, "pip", "install", "-q", "--python", str(env.python), "pip==26.3"], work.root)
+        if frontend == "pip-vcs":  # pip -e git+...: pip checks the project out into <venv>/src/<name>
+            git = ["git", "-c", "user.name=case", "-c", "user.email=case@example.invalid"]
+            sh(["git", "add", "-A"], repo)
+            sh([*git, "commit", "-q", "-m", "case"], repo)
+            editables = ["-e", f"git+file://{repo}#egg={fx.dist_name}"]
+        p = sh([str(env.python), "-m", "pip", "install", "--no-input", "-q", *nbi, *cs, *editables], work.root, active)
+    elif frontend in ("uv", "uv-system"):
+        p = sh(_pip(env, *nbi, *cs, *editables), work.root, active)
+    elif frontend == "uv-sync":
+        p = sh([UV, "sync", "--project", str(repo), "--python", fx.python, *fx.sync_args],
+               work.root, clean_env(UV_PROJECT_ENVIRONMENT=str(env.root)))
+    elif frontend == "setup-develop":
+        p = None
+        for t in targets:
+            p = sh([str(env.python), "setup.py", "-q", "develop"], Path(t), active)
+            if p.code != 0:
+                break
+    else:
+        raise ValueError(frontend)
+    for name, text in fx.site_files.items():  # hand-written start-up files
+        (env.site / name).write_text(text.replace("{repo}", str(repo)))
+    if frontend == "pip-vcs":
+        work.repo = env.root / "src" / fx.dist_name
+    return p
+
+
+def normal_targets(fx: Fixture, repo: Path) -> list[Path]:
+    """What a normal (not editable) install builds: the targets, or a virtual uv workspace's members."""
+    out: list[Path] = []
+    for t in fx.install_targets:
+        root = repo / t
+        data = tomllib.loads((root / "pyproject.toml").read_text()) if (root / "pyproject.toml").is_file() else {}
+        members = data.get("tool", {}).get("uv", {}).get("workspace", {}).get("members", [])
+        if "project" not in data and members:
+            out += sorted(m for pattern in members for m in root.glob(pattern) if (m / "pyproject.toml").is_file())
+        else:
+            out.append(root)
+    return out
+
+
+def install_normal(fx: Fixture, work: Work, env: Env) -> Proc:
+    cs = [a for k, v in fx.config_settings.items() if k != "editable_mode" for a in ("--config-settings", f"{k}={v}")]
+    nbi = ["--no-build-isolation"] if fx.no_build_isolation else []
+    return sh(_pip(env, *nbi, *cs, *map(str, normal_targets(fx, work.repo))), work.root,
+              clean_env(PATH=f"{env.python.parent}{os.pathsep}{os.environ['PATH']}"))
+
+
+# ---------------------------------------------------------------------------- what Python imports
+
+ORACLE = r"""
+import importlib, json, os, sys
+out = {}
+for h in json.loads(sys.argv[1]):
+    try:
+        m = importlib.import_module(h)
+        out[h] = {"file": m.__file__, "real": os.path.realpath(m.__file__), "has_f": hasattr(m, "f")}
+    except Exception as e:
+        out[h] = {"error": repr(e)}
+print(json.dumps(out))
+"""
+
+
+def imports(fx: Fixture, env: Env, work: Work) -> Json:
+    """Where Python imports each probe from: isolated (-I, as any program), and from the app's folder."""
+    p = sh([str(env.python), "-I", "-c", ORACLE, json.dumps([m.target() for m in fx.modules])], work.root)
+    out: Json = {"holders": json.loads(p.out) if p.code == 0 else {}, "error": p.err[-1500:] if p.code else ""}
+    local: Json = {}
+    for m in fx.modules:
+        if m.local:
+            q = sh([str(env.python), "-c", f"import {m.target()}; print({m.target()}.__file__)"], work.consumer)
+            local[m.target()] = q.out.strip() if q.code == 0 else "error"
+    out["local"] = local
+    return out
+
+
+# ---------------------------------------------------------------------------- the tools
+
+
+def check_file(fx: Fixture) -> str:
+    """One import per probe, then a call with the wrong type: a tool that resolves the import reports it."""
+    lines: list[str] = []
+    for i, m in enumerate(fx.modules):
+        if m.bare:
+            lines += [f"import {m.target()} as f_{i}", f"print(f_{i})"]
+        else:
+            lines += [f"from {m.target()} import f as f_{i}", f'f_{i}("not an int")']
+    return "\n".join(lines) + "\n"
+
+
+@dataclass
+class Diag:
+    line: int
+    code: str
+    msg: str
+
+
+def parse_ty(out: str, fname: str) -> list[Diag]:
+    return [Diag(int(m.group(2)), m.group(3), m.group(4))
+            for m in re.finditer(r"^(.*?):(\d+):\d+: \w+\[([\w-]+)\] (.*)$", out, re.M) if m.group(1).endswith(fname)]
+
+
+def parse_pyright(out: str, fname: str) -> list[Diag]:
+    try:
+        data: Json = json.loads(out)
+    except json.JSONDecodeError:
+        return [Diag(0, "crash", out[-500:])]
+    return [Diag(d["range"]["start"]["line"] + 1, d.get("rule", d["severity"]), d["message"][:300])
+            for d in data.get("generalDiagnostics", []) if d["file"].endswith(fname)]
+
+
+def parse_mypy(out: str, fname: str) -> list[Diag]:
+    return [Diag(int(m.group(2)), m.group(4), m.group(3)[:300])
+            for m in re.finditer(r"^(.*?):(\d+): (?:error|note): (.*?)(?:\s+\[([\w-]+)\])?$", out, re.M)
+            if m.group(1).endswith(fname) and m.group(4)]
+
+
+UNRESOLVED = {"unresolved-import", "reportMissingImports", "import-not-found", "reportAttributeAccessIssue",
+              "missing-module-member", "attr-defined"}
+SKIPPED = {"import-untyped"}
+ARG_ERROR = {"invalid-argument-type", "reportArgumentType", "arg-type"}
+
+
+def classify(diags: list[Diag], n: int) -> list[str]:
+    """Per probe: ok (resolved and checked), unresolved, skipped (mypy: no py.typed), silent, crash."""
+    res: list[str] = []
+    for i in range(n):
+        il, cl = 2 * i + 1, 2 * i + 2
+        on_import = {d.code for d in diags if d.line == il}
+        on_call = {d.code for d in diags if d.line == cl}
+        if on_import & SKIPPED:
+            res.append("skipped")
+        elif on_import & UNRESOLVED:
+            res.append("unresolved")
+        elif on_call & ARG_ERROR:
+            res.append("ok")
+        elif any(d.code == "crash" for d in diags):
+            res.append("crash")
+        else:
+            res.append("silent")
+    return res
+
+
+@dataclass
+class Handover:
+    """Folders handed to the tools the way `pep660-static run` does (empty: nothing handed over)."""
+    folders: list[str] = field(default_factory=list)
+
+
+def run_tools(fx: Fixture, env: Env, folder: Path, hand: Handover, project: bool) -> Json:
+    """Every tool on `folder`/tests/test_check.py; `project`: the folder is the installed project itself."""
+    rel, fname, n, py = "tests/test_check.py", "test_check.py", len(fx.modules), str(env.python)
+    res: Json = {}
+    raw: Json = {}
+    extra = [a for d in hand.folders for a in ("--extra-search-path", d)]
+    penv = clean_env(PYTHONPATH=os.pathsep.join(hand.folders), PYTHONDONTWRITEBYTECODE="1") if hand.folders else clean_env()
+
+    ty = [str(BIN / "ty"), "check", "--output-format", "concise", "--no-progress", *extra]
+    p = sh([*ty, "--python", env.target, rel], folder, clean_env())
+    d = parse_ty(p.out, fname)
+    res["ty"], raw["ty"] = classify(d, n), [asdict(x) for x in d] or p.err[-500:]
+
+    for tool in ("pyright", "basedpyright"):
+        p = sh([str(BIN / tool), "--outputjson", "--pythonpath", py, rel], folder, penv)
+        d = parse_pyright(p.out, fname)
+        res[tool], raw[tool] = classify(d, n), [asdict(x) for x in d]
+
+    mypy = [str(BIN / "mypy"), "--no-incremental", "--cache-dir", os.devnull, "--python-executable", py, "--no-error-summary"]
+    p = sh([*mypy, "--show-error-codes", rel], folder, penv)
+    d = parse_mypy(p.out, fname)
+    res["mypy"], raw["mypy"] = classify(d, n), [asdict(x) for x in d] or p.out[-500:]
+    if project:  # mypy on the project's own source folders, as people run it (`mypy src`)
+        roots = sorted({str(Path(m.path).parent) if m.path != "." else "." for m in fx.modules})
+        text = (q := sh([*mypy, *roots], folder, penv)).out + q.err
+        res["mypy_src"] = ["found_twice" if "found twice" in text else "duplicate_module" if "Duplicate module" in text
+                           else "in_pythonpath" if "PYTHONPATH" in text else "crash" if q.code == 2 else "ok"]
+        raw["mypy_src"] = text[-800:]
+
+    # ruff: does it count each module as the project's own code (import sorting puts it last)
+    probe_dir = folder / "tests" / "ruff_probe"
+    probe_dir.mkdir(parents=True, exist_ok=True)
+    for i, m in enumerate(fx.modules):
+        (probe_dir / f"probe_{i}.py").write_text(f"import os\n\nimport aaa_third\n\nimport {m.name}\n\nprint(os, aaa_third, {m.name})\n")
+    p = sh([str(BIN / "ruff"), "check", "--no-cache", "--select", "I001", "--output-format", "json", "tests/ruff_probe"], folder)
+    try:
+        flagged = {Path(x["filename"]).stem for x in json.loads(p.out)}
+        res["ruff"] = ["third_party" if f"probe_{i}" in flagged else "ok" for i in range(n)]
+    except json.JSONDecodeError:
+        res["ruff"] = ["crash"] * n
+    shutil.rmtree(probe_dir)
+    return {"status": res, "diagnostics": raw}
+
+
+def run_everywhere(fx: Fixture, env: Env, work: Work, hand: Handover) -> Json:
+    """The tools from the project itself and from a separate app."""
+    out: Json = {}
+    for v in fx.vantages:
+        out[v] = run_tools(fx, env, work.repo if v == "project" else work.consumer, hand, v == "project")
+    return out
+
+
+def ty_only(fx: Fixture, env: Env, work: Work) -> Json:
+    out: Json = {}
+    for v in fx.vantages:
+        folder = work.repo if v == "project" else work.consumer
+        p = sh([str(BIN / "ty"), "check", "--output-format", "concise", "--no-progress", "--python", env.target,
+                "tests/test_check.py"], folder, clean_env())
+        out[v] = {"status": {"ty": classify(parse_ty(p.out, "test_check.py"), len(fx.modules))}}
+    return out

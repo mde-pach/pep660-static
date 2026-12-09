@@ -23,12 +23,15 @@ jobs:
   tests:
     name: tests ${{ matrix.os }} py${{ matrix.python }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
         python: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+        include:  # macOS runners are few: one job runs every version
+          - os: macos-latest
+            python: "3.11 3.12 3.13 3.14 3.15"
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
@@ -37,13 +40,25 @@ jobs:
           cache-suffix: tests-${{ matrix.python }}
       - name: pytest (symbolic links)
         shell: bash
-        run: uv run --isolated --python ${{ matrix.python }} --with pytest -- pytest -q -p no:cacheprovider
+        run: |
+          for v in ${{ matrix.python }}; do
+            echo "::group::Python $v"
+            uv run --isolated --python $v --with pytest -- pytest -q -p no:cacheprovider || status=1
+            echo "::endgroup::"
+          done
+          exit ${status:-0}
       - name: pytest (as if symbolic links were refused)
         if: success() || failure()
         shell: bash
         env:
           PEP660_STATIC_LINKS: fallback
-        run: uv run --isolated --python ${{ matrix.python }} --with pytest -- pytest -q -p no:cacheprovider
+        run: |
+          for v in ${{ matrix.python }}; do
+            echo "::group::Python $v"
+            uv run --isolated --python $v --with pytest -- pytest -q -p no:cacheprovider || status=1
+            echo "::endgroup::"
+          done
+          exit ${status:-0}
 
   typing:
     runs-on: ubuntu-latest
@@ -89,14 +104,22 @@ jobs:
   integration:
     # every case x installer x checker set of tests/integration, judged against Python and a normal install
     if: github.event_name != 'pull_request'
-    name: integration ${{ matrix.os }} ${{ matrix.shard }}/6
+    name: integration ${{ matrix.os }} ${{ matrix.shard }}/${{ matrix.of }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    timeout-minutes: 150
     strategy:
       fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-        shard: [1, 2, 3, 4, 5, 6]
+      matrix:  # macOS runners are few (about 5 at once): 3 slices there, 6 on Linux
+        include:
+          - {os: ubuntu-latest, shard: 1, of: 6}
+          - {os: ubuntu-latest, shard: 2, of: 6}
+          - {os: ubuntu-latest, shard: 3, of: 6}
+          - {os: ubuntu-latest, shard: 4, of: 6}
+          - {os: ubuntu-latest, shard: 5, of: 6}
+          - {os: ubuntu-latest, shard: 6, of: 6}
+          - {os: macos-latest, shard: 1, of: 3}
+          - {os: macos-latest, shard: 2, of: 3}
+          - {os: macos-latest, shard: 3, of: 3}
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
@@ -115,7 +138,7 @@ jobs:
         run: |
           git config --global user.name integration
           git config --global user.email integration@example.invalid
-          uv run --no-project --python 3.13 python tests/integration/run.py --shard ${{ matrix.shard }}/6 --jobs 6
+          uv run --no-project --python 3.13 python tests/integration/run.py --shard ${{ matrix.shard }}/${{ matrix.of }} --jobs 6
       - name: score
         run: |
           uv run --no-project --python 3.13 python tests/integration/score.py > summary.txt || status=$?
@@ -125,5 +148,5 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: integration-${{ matrix.os }}-${{ matrix.shard }}
+          name: integration-${{ matrix.os }}-${{ matrix.shard }}-of-${{ matrix.of }}
           path: tests/integration/results/

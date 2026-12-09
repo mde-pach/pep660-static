@@ -1,0 +1,27 @@
+name: Retry
+
+# GitHub cancels jobs that wait 15 minutes for a runner (frequent on macOS). When CI ends with cancelled
+# jobs, run its failed and cancelled jobs once more.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: re-run when jobs got no runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+        run: |
+          cancelled=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs" --paginate \
+            -q '[.jobs[] | select(.conclusion == "cancelled")] | length')
+          if [ "$cancelled" -gt 0 ]; then gh run rerun "$RUN" --failed -R "$GITHUB_REPOSITORY"; fi

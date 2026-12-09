@@ -106,10 +106,10 @@ jobs:
     if: github.event_name != 'pull_request'
     name: integration ${{ matrix.os }} ${{ matrix.shard }}/${{ matrix.of }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 150
+    timeout-minutes: 180
     strategy:
       fail-fast: false
-      matrix:  # macOS runners are few (about 5 at once): 3 slices there, 6 on Linux
+      matrix:  # macOS runners are scarce: one job there (about an hour), 6 slices on Linux
         include:
           - {os: ubuntu-latest, shard: 1, of: 6}
           - {os: ubuntu-latest, shard: 2, of: 6}
@@ -117,9 +117,7 @@ jobs:
           - {os: ubuntu-latest, shard: 4, of: 6}
           - {os: ubuntu-latest, shard: 5, of: 6}
           - {os: ubuntu-latest, shard: 6, of: 6}
-          - {os: macos-latest, shard: 1, of: 3}
-          - {os: macos-latest, shard: 2, of: 3}
-          - {os: macos-latest, shard: 3, of: 3}
+          - {os: macos-latest, shard: 1, of: 1}
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2

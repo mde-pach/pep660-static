@@ -472,10 +472,17 @@ def read_only(folder: Path) -> Iterator[None]:
     """Nothing can be created in `folder`. Windows ignores the read-only mode of folders: deny writing."""
     if sys.platform == "win32":
         rule = ["*S-1-1-0"]  # Everyone, owner included: a deny rule wins over the owner's rights
-        subprocess.run(["icacls", str(folder), "/deny", f"{rule[0]}:(W,D,DC)"], check=True, capture_output=True)
+        # specific rights: add a file (WD), add a folder (AD), delete a child (DC)
+        subprocess.run(["icacls", str(folder), "/deny", f"{rule[0]}:(WD,AD,DC)"], check=True, capture_output=True)
     else:
         os.chmod(folder, 0o500)
     try:
+        try:
+            os.mkdir(folder / "probe")
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError(f"{folder} is still writable")
         yield
     finally:
         if sys.platform == "win32":

@@ -8,7 +8,7 @@ Backend versions are pinned in each fixture's `[build-system] requires`, so the
 backend that writes the editable install is reproducible.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 SETUPTOOLS = "setuptools==84.2.1"
@@ -25,7 +25,7 @@ CORE = "def f(x: int) -> int:\n    return x\n"
 # the copy Python does NOT import in the ambiguous fixtures: a checker that picks it reports no error
 OTHER = "def f(x: str) -> str:\n    return x\n"
 Kind = Literal["package", "module", "namespace"]
-Frontend = Literal["pip", "uv", "uv-sync", "uv-system", "none", "setup-develop", "pip-vcs"]
+Frontend = Literal["pip", "uv", "uv-sync", "uv-system", "none", "setup-develop", "pip-vcs", "poetry", "pdm"]
 Vantage = Literal["project", "consumer"]
 
 
@@ -278,7 +278,7 @@ def _fixtures() -> list[Fixture]:
         {"pyproject.toml": build_system(PDM_BACKEND, "pdm.backend") + project("ppdml")
          + '[tool.pdm.build]\npackage-dir = "lib"\neditable-backend = "editables"\n', **pkg("lib/ppdml")},
         (Module("ppdml", "lib/ppdml"),),
-        unreachable=("ppdml.core@uv",),  # uv does not install the `editables` runtime dependency
+        unreachable=("ppdml.core@uv", "ppdml.core@pdm"),  # uv and pdm do not install the `editables` runtime dependency
     ))
 
     # --- hatchling ---------------------------------------------------------------------
@@ -287,7 +287,7 @@ def _fixtures() -> list[Fixture]:
         "hatch-src@exact", "hatchling, src/ layout, dev-mode-exact",
         {"pyproject.toml": hb + project("peight") + "[tool.hatch.build]\ndev-mode-exact = true\n", **pkg("src/peight")},
         (Module("peight", "src/peight"),),
-        unreachable=("peight.core@uv",),  # uv does not install the `editables` runtime dependency
+        unreachable=("peight.core@uv", "peight.core@pdm"),  # uv and pdm do not install the `editables` runtime dependency
     ))
     fx.append(Fixture(
         "hatch-renamed", "hatchling, wheel sources rename code/impl -> pnine",
@@ -315,7 +315,7 @@ def _fixtures() -> list[Fixture]:
         {"pyproject.toml": build_system(PDM_BACKEND, "pdm.backend") + project("ppdme")
          + '[tool.pdm.build]\neditable-backend = "editables"\n', **pkg("src/ppdme")},
         (Module("ppdme", "src/ppdme"),),
-        unreachable=("ppdme.core@uv",),  # uv does not install the `editables` runtime dependency
+        unreachable=("ppdme.core@uv", "ppdme.core@pdm"),  # uv and pdm do not install the `editables` runtime dependency
     ))
     fx.append(Fixture(
         "poetry-lib", "poetry-core, packages include from lib",
@@ -557,7 +557,7 @@ def issue_fixtures() -> list[Fixture]:
         "hatch-flat@exact", "hatchling, flat layout, dev-mode-exact",
         {"pyproject.toml": HB + project("phfe") + "[tool.hatch.build]\ndev-mode-exact = true\n", **pkg("phfe")},
         (Module("phfe", "phfe"),),
-        unreachable=("phfe.core@uv",),  # uv does not install the `editables` runtime dependency
+        unreachable=("phfe.core@uv", "phfe.core@pdm"),  # uv and pdm do not install the `editables` runtime dependency
     ))
     fx.append(Fixture(
         "uvbuild-flat", "uv_build, module-root = '' (flat layout)",
@@ -645,4 +645,15 @@ def issue_fixtures() -> list[Fixture]:
     return fx
 
 
-FIXTURES: list[Fixture] = _fixtures()
+def _with_project_installers(fx: Fixture) -> Fixture:
+    """Add pdm (`pdm install`: the project itself, editable) and poetry (`poetry add --editable`: the
+    project as an editable path dependency of an app) to every single-project case they can read: a
+    `[project]` table at the root, nothing installed beforehand."""
+    simple = fx.install_targets == (".",) and not (fx.regular_targets or fx.site_files or fx.config_settings
+                                                   or fx.no_build_isolation or fx.repo_link)
+    if simple and "[project]" in fx.files.get("pyproject.toml", "") and {"pip", "uv"} <= set(fx.frontends):
+        return replace(fx, frontends=(*fx.frontends, "poetry", "pdm"))
+    return fx
+
+
+FIXTURES: list[Fixture] = [_with_project_installers(fx) for fx in _fixtures()]

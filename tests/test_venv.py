@@ -65,3 +65,15 @@ def test_uninstall_leaves_python_unchanged_and_silent(tmp_path: Path, wheel: Pat
     assert (sp / "01_pep660_static.pth").exists()  # generated after install: the installer leaves it
     path, hooks, err = start(python, PEP660_STATIC_DEBUG="1")
     assert err == "" and hooks == 0 and str(sp / "_pep660_static/main") not in path
+
+
+def test_clean_command_leaves_nothing_generated(tmp_path: Path, wheel: Path) -> None:
+    sp = venv(tmp_path / "venv")
+    python = tmp_path / "venv/bin/python"
+    install(python, wheel)
+    repo = files(tmp_path / "repo", {"psix/__init__.py": ""})
+    setuptools(sp, "psix", {"psix": f"{repo}/psix"})
+    start(python)
+    assert overlay(sp) == {"psix": "link"}
+    subprocess.run([str(python), "-m", "pep660_static", "clean"], check=True, capture_output=True, env=env())
+    assert not {"_pep660_static", "_pep660_static.d", "01_pep660_static.pth"} & set(os.listdir(sp))

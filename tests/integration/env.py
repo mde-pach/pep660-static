@@ -1,7 +1,8 @@
-"""Shared pieces of the matrix: environments, installs, what Python imports, and running the tools.
+"""Shared pieces of the integration tests: tools, environments, installs, what Python imports, and
+running the type checkers.
 
-Every tool is pinned in `matrix/pyproject.toml` and run from this folder's own environment, never from
-the environment under test (that is how people run globally installed tools).
+Every installer and checker version comes from tools.toml. They are installed into .tools/ and run from
+there, never from the environment under test, the way globally installed tools are.
 """
 
 import json
@@ -18,16 +19,20 @@ from typing import Any
 from cases import SETUPTOOLS_LEGACY, Fixture, Frontend
 
 HERE = Path(__file__).resolve().parent
-BIN = HERE / ".venv" / "bin"
-UV = str(BIN / "uv")
+TOOLS = HERE / ".tools"
 RESULTS = HERE / "results"
+CONFIG: dict[str, Any] = tomllib.loads((HERE / "tools.toml").read_text())
+INSTALLERS = TOOLS / "installers" / "bin"
+UV = str(INSTALLERS / "uv")
+PIP = f"pip=={CONFIG['installers']['pip']}"
+CHECKERS = ("ty", "pyright", "basedpyright", "mypy", "ruff")
 
 Json = dict[str, Any]
 
 
 def clean_env(**extra: str) -> dict[str, str]:
-    env = {k: v for k, v in os.environ.items()
-           if k not in {"VIRTUAL_ENV", "CONDA_PREFIX", "PYTHONPATH", "PYTHONHOME", "UV_PROJECT_ENVIRONMENT", "MYPYPATH"}}
+    drop = {"VIRTUAL_ENV", "CONDA_PREFIX", "PYTHONPATH", "PYTHONHOME", "UV_PROJECT_ENVIRONMENT", "MYPYPATH"}
+    env = {k: v for k, v in os.environ.items() if k not in drop}
     env.update(extra)
     return env
 
@@ -45,9 +50,40 @@ def sh(cmd: list[str], cwd: Path, env: dict[str, str] | None = None, timeout: in
     return Proc(cmd, p.returncode, p.stdout, p.stderr)
 
 
-def tool_versions() -> dict[str, str]:
-    return {t: sh([str(BIN / t), "--version"], HERE).out.strip().splitlines()[-1]
-            for t in ("uv", "ty", "pyright", "basedpyright", "mypy", "ruff")}
+# ---------------------------------------------------------------------------- tools
+
+
+def checker_sets() -> dict[str, dict[str, str]]:
+    sets: dict[str, dict[str, str]] = CONFIG["checkers"]
+    return sets
+
+
+def checker_bin(name: str) -> Path:
+    return TOOLS / f"checkers-{name}" / "bin"
+
+
+def _venv(folder: Path, packages: list[str]) -> None:
+    """A venv holding exactly `packages`, rebuilt when the list changes."""
+    stamp = folder / "pinned.txt"
+    if stamp.is_file() and stamp.read_text() == "\n".join(packages):
+        return
+    uv = shutil.which("uv")
+    if uv is None:
+        raise SystemExit("uv is needed to install the tools (https://docs.astral.sh/uv/)")
+    shutil.rmtree(folder, ignore_errors=True)
+    subprocess.run([uv, "venv", "-q", "--python", "3.13", str(folder)], check=True)
+    subprocess.run([uv, "pip", "install", "-q", "--python", str(folder / "bin" / "python"), *packages], check=True)
+    stamp.write_text("\n".join(packages))
+
+
+def ensure_tools(sets: list[str]) -> None:
+    _venv(TOOLS / "installers", [f"{k}=={v}" for k, v in CONFIG["installers"].items()])
+    for name in sets:
+        _venv(checker_bin(name).parent, [f"{k}=={v}" for k, v in checker_sets()[name].items()])
+
+
+def tool_versions(sets: list[str]) -> Json:
+    return {"installers": CONFIG["installers"], **{name: checker_sets()[name] for name in sets}}
 
 
 # ---------------------------------------------------------------------------- the project on disk
@@ -61,7 +97,7 @@ class Work:
 
 
 def write_case(fx: Fixture, prefix: str) -> Work:
-    root = Path(tempfile.mkdtemp(prefix=f"{prefix}-{fx.id.replace('@', '-')}-", dir=os.environ.get("MATRIX_WORK")))
+    root = Path(tempfile.mkdtemp(prefix=f"{prefix}-{fx.id.replace('@', '-')}-", dir=os.environ.get("INTEGRATION_WORK")))
     repo = root / fx.repo_dirname
     if fx.repo_link:  # the project is reached through a link to its real folder
         real = root / "disk" / fx.repo_dirname
@@ -84,7 +120,7 @@ def write_case(fx: Fixture, prefix: str) -> Work:
 
 
 def done(work: Work) -> None:
-    if not os.environ.get("MATRIX_KEEP"):
+    if not os.environ.get("INTEGRATION_KEEP"):
         shutil.rmtree(work.root, ignore_errors=True)
 
 
@@ -159,11 +195,13 @@ def install_editable(fx: Fixture, frontend: Frontend, work: Work, env: Env) -> P
     targets = [str(repo / t) for t in fx.install_targets]
     editables = [a for t in targets for a in ("-e", t)]
     nbi = ["--no-build-isolation"] if fx.no_build_isolation else []
-    active = clean_env(PATH=f"{env.python.parent}{os.pathsep}{os.environ['PATH']}")
+    path = f"{env.python.parent}{os.pathsep}{INSTALLERS}{os.pathsep}{os.environ['PATH']}"
+    active = clean_env(PATH=path)
+    p: Proc | None
     if frontend == "none":
         p = None
     elif frontend in ("pip", "pip-vcs"):
-        sh([UV, "pip", "install", "-q", "--python", str(env.python), "pip==26.3"], work.root)
+        sh([UV, "pip", "install", "-q", "--python", str(env.python), PIP], work.root)
         if frontend == "pip-vcs":  # pip -e git+...: pip checks the project out into <venv>/src/<name>
             git = ["git", "-c", "user.name=case", "-c", "user.email=case@example.invalid"]
             sh(["git", "add", "-A"], repo)
@@ -175,6 +213,20 @@ def install_editable(fx: Fixture, frontend: Frontend, work: Work, env: Env) -> P
     elif frontend == "uv-sync":
         p = sh([UV, "sync", "--project", str(repo), "--python", fx.python, *fx.sync_args],
                work.root, clean_env(UV_PROJECT_ENVIRONMENT=str(env.root)))
+    elif frontend == "poetry":
+        # poetry installs a project's own code with a path line of its own, whatever its build backend;
+        # the backend's editable install (and its import hook) comes with an editable path dependency
+        app = work.root / "poetry-app"
+        app.mkdir()
+        (app / "pyproject.toml").write_text('[project]\nname = "poetry-app"\nversion = "0"\nrequires-python = ">=3.11"\n'
+                                            '[tool.poetry]\npackage-mode = false\n')
+        p = sh([str(INSTALLERS / "poetry"), "add", "--no-interaction", "--editable", str(repo)], app,
+               clean_env(PATH=path, VIRTUAL_ENV=str(env.root), POETRY_VIRTUALENVS_CREATE="false"))
+    elif frontend == "pdm":  # `pdm install`: the project itself, editable, into the chosen interpreter
+        pdm = str(INSTALLERS / "pdm")
+        quiet = clean_env(PATH=path, PDM_CHECK_UPDATE="false")
+        sh([pdm, "use", "-f", "-q", str(env.python)], repo, quiet)
+        p = sh([pdm, "install"], repo, quiet)
     elif frontend == "setup-develop":
         p = None
         for t in targets:
@@ -239,11 +291,11 @@ def imports(fx: Fixture, env: Env, work: Work) -> Json:
     return out
 
 
-# ---------------------------------------------------------------------------- the tools
+# ---------------------------------------------------------------------------- the checkers
 
 
 def check_file(fx: Fixture) -> str:
-    """One import per probe, then a call with the wrong type: a tool that resolves the import reports it."""
+    """One import per probe, then a call with the wrong type: a checker that resolves the import reports it."""
     lines: list[str] = []
     for i, m in enumerate(fx.modules):
         if m.bare:
@@ -308,29 +360,28 @@ def classify(diags: list[Diag], n: int) -> list[str]:
 
 @dataclass
 class Handover:
-    """Folders handed to the tools the way `pep660-static run` does (empty: nothing handed over)."""
+    """Folders handed to the checkers the way `pep660-static run` does (empty: nothing handed over)."""
     folders: list[str] = field(default_factory=list)
 
 
-def run_tools(fx: Fixture, env: Env, folder: Path, hand: Handover, project: bool) -> Json:
-    """Every tool on `folder`/tests/test_check.py; `project`: the folder is the installed project itself."""
+def run_checkers(fx: Fixture, env: Env, folder: Path, hand: Handover, project: bool, bin: Path) -> Json:
+    """Every checker of `bin` on `folder`/tests/test_check.py; `project`: the folder is the installed project."""
     rel, fname, n, py = "tests/test_check.py", "test_check.py", len(fx.modules), str(env.python)
     res: Json = {}
     raw: Json = {}
     extra = [a for d in hand.folders for a in ("--extra-search-path", d)]
     penv = clean_env(PYTHONPATH=os.pathsep.join(hand.folders), PYTHONDONTWRITEBYTECODE="1") if hand.folders else clean_env()
 
-    ty = [str(BIN / "ty"), "check", "--output-format", "concise", "--no-progress", *extra]
-    p = sh([*ty, "--python", env.target, rel], folder, clean_env())
+    p = sh([str(bin / "ty"), "check", "--output-format", "concise", *extra, "--python", env.target, rel], folder)
     d = parse_ty(p.out, fname)
-    res["ty"], raw["ty"] = classify(d, n), [asdict(x) for x in d] or p.err[-500:]
+    res["ty"], raw["ty"] = classify(d, n), [asdict(x) for x in d] or (p.out + p.err)[-500:]
 
     for tool in ("pyright", "basedpyright"):
-        p = sh([str(BIN / tool), "--outputjson", "--pythonpath", py, rel], folder, penv)
+        p = sh([str(bin / tool), "--outputjson", "--pythonpath", py, rel], folder, penv)
         d = parse_pyright(p.out, fname)
         res[tool], raw[tool] = classify(d, n), [asdict(x) for x in d]
 
-    mypy = [str(BIN / "mypy"), "--no-incremental", "--cache-dir", os.devnull, "--python-executable", py, "--no-error-summary"]
+    mypy = [str(bin / "mypy"), "--no-incremental", "--cache-dir", os.devnull, "--python-executable", py, "--no-error-summary"]
     p = sh([*mypy, "--show-error-codes", rel], folder, penv)
     d = parse_mypy(p.out, fname)
     res["mypy"], raw["mypy"] = classify(d, n), [asdict(x) for x in d] or p.out[-500:]
@@ -346,7 +397,7 @@ def run_tools(fx: Fixture, env: Env, folder: Path, hand: Handover, project: bool
     probe_dir.mkdir(parents=True, exist_ok=True)
     for i, m in enumerate(fx.modules):
         (probe_dir / f"probe_{i}.py").write_text(f"import os\n\nimport aaa_third\n\nimport {m.name}\n\nprint(os, aaa_third, {m.name})\n")
-    p = sh([str(BIN / "ruff"), "check", "--no-cache", "--select", "I001", "--output-format", "json", "tests/ruff_probe"], folder)
+    p = sh([str(bin / "ruff"), "check", "--no-cache", "--select", "I001", "--output-format", "json", "tests/ruff_probe"], folder)
     try:
         flagged = {Path(x["filename"]).stem for x in json.loads(p.out)}
         res["ruff"] = ["third_party" if f"probe_{i}" in flagged else "ok" for i in range(n)]
@@ -356,19 +407,19 @@ def run_tools(fx: Fixture, env: Env, folder: Path, hand: Handover, project: bool
     return {"status": res, "diagnostics": raw}
 
 
-def run_everywhere(fx: Fixture, env: Env, work: Work, hand: Handover) -> Json:
-    """The tools from the project itself and from a separate app."""
-    out: Json = {}
-    for v in fx.vantages:
-        out[v] = run_tools(fx, env, work.repo if v == "project" else work.consumer, hand, v == "project")
-    return out
+def run_everywhere(fx: Fixture, env: Env, work: Work, hand: Handover, sets: list[str]) -> Json:
+    """Every checker set, from the project itself and from a separate app."""
+    return {s: {v: run_checkers(fx, env, work.repo if v == "project" else work.consumer, hand, v == "project", checker_bin(s))
+                for v in fx.vantages} for s in sets}
 
 
-def ty_only(fx: Fixture, env: Env, work: Work) -> Json:
+def ty_only(fx: Fixture, env: Env, work: Work, sets: list[str]) -> Json:
     out: Json = {}
-    for v in fx.vantages:
-        folder = work.repo if v == "project" else work.consumer
-        p = sh([str(BIN / "ty"), "check", "--output-format", "concise", "--no-progress", "--python", env.target,
-                "tests/test_check.py"], folder, clean_env())
-        out[v] = {"status": {"ty": classify(parse_ty(p.out, "test_check.py"), len(fx.modules))}}
+    for s in sets:
+        out[s] = {}
+        for v in fx.vantages:
+            folder = work.repo if v == "project" else work.consumer
+            p = sh([str(checker_bin(s) / "ty"), "check", "--output-format", "concise", "--python", env.target,
+                    "tests/test_check.py"], folder)
+            out[s][v] = {"status": {"ty": classify(parse_ty(p.out, "test_check.py"), len(fx.modules))}}
     return out

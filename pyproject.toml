@@ -8,6 +8,8 @@ version = "0.1.0"
 description = "Make editable installs visible to static type checkers without changing what Python imports."
 requires-python = ">=3.11"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Programming Language :: Python :: 3.11",
@@ -29,11 +31,12 @@ packages = ["src/pep660_static"]
 strict = true
 python_version = "3.11"
 files = ["src", "tests"]
-mypy_path = "src"
+mypy_path = ["src", "tests", "tests/integration"]
+explicit_package_bases = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src", "tests"]
+pythonpath = ["src", "tests", "tests/integration"]
 
 [project.scripts]
 pep660-static = "pep660_static.__main__:main"

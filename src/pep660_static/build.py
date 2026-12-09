@@ -65,6 +65,7 @@ def refresh(sitedir: str, force: bool = False, home: str | None = None,
 
 def clean(sitedir: str) -> None:
     """Remove everything generated (pip removes only what the wheel installed)."""
+    os.environ["PEP660_STATIC_DISABLE"] = "1"  # the exit hook of this process must not build it again
     for name in (PTH, ROOT, DATA):
         path = os.path.join(sitedir, name)
         if os.path.lexists(path):

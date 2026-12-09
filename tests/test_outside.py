@@ -14,7 +14,7 @@ from support import ROOT, SRC, env, files, setuptools, snapshot
 
 from pep660_static import outside
 
-TOOLS = ROOT / "matrix/.venv/bin"  # the matrix's pinned tools (`uv sync` in matrix/)
+TOOLS = ROOT / "tests/integration/.tools/checkers-newest/bin"  # installed by the integration tests
 
 
 def cli(*args: str, cwd: Path | None = None, **extra: str) -> subprocess.CompletedProcess[str]:
@@ -124,9 +124,9 @@ def test_command_lines(target: Path, tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert cmd == ["mypy", "--python-executable", py, "app.py"] and e["PYTHONPATH"].startswith(before)
 
 
-# ---- the real tools (the matrix's pinned tools; skipped without them) -------------------------------
+# ---- the real tools (the newest set of tests/integration/tools.toml; skipped without them) -------
 
-tools = pytest.mark.skipif(not TOOLS.is_dir(), reason="run `uv sync` in matrix/ first")
+tools = pytest.mark.skipif(not TOOLS.is_dir(), reason="run the integration tests once to install the tools")
 
 
 @tools

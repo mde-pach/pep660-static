@@ -38,16 +38,11 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: mypy --strict (package and tests)
         run: uv run --isolated --with mypy --with pytest -- mypy
-      - name: mypy --strict (matrix)
-        working-directory: matrix
-        run: uv run mypy --strict cases.py env.py run.py score.py
 
-  matrix:
-    # every layout x installer x tool, judged against Python and a normal install
-    if: github.event_name != 'pull_request'
-    name: tool matrix ${{ matrix.os }}
+  readme:
+    # every command of the README, run as written, with the newest checkers
+    name: readme ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
@@ -55,25 +50,37 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
-      - name: tools
-        working-directory: matrix
-        run: uv sync
+      - name: pytest
+        env:
+          PEP660_STATIC_INTEGRATION: "1"
+          PEP660_STATIC_SOURCE: ${{ github.workspace }}  # the commit under test, for the GitHub URL
+        run: uv run --isolated --with pytest -- pytest -q -p no:cacheprovider tests/integration
+
+  integration:
+    # every case x installer x checker set of tests/integration, judged against Python and a normal install
+    if: github.event_name != 'pull_request'
+    name: integration ${{ matrix.os }} ${{ matrix.shard }}/6
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
       - name: run
-        working-directory: matrix
         run: |
-          git config --global user.name matrix
-          git config --global user.email matrix@example.invalid
-          uv run python run.py --jobs 4
+          git config --global user.name integration
+          git config --global user.email integration@example.invalid
+          uv run --no-project --python 3.13 python tests/integration/run.py --shard ${{ matrix.shard }}/6 --jobs 4
       - name: score
-        working-directory: matrix
         run: |
-          uv run python score.py
-          cat results/summary.md >> "$GITHUB_STEP_SUMMARY"
+          set -o pipefail
+          uv run --no-project --python 3.13 python tests/integration/score.py >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: matrix-${{ matrix.os }}
-          path: matrix/results/
-      - name: no failing check
-        working-directory: matrix
-        run: grep -q "No failing check" results/summary.md
+          name: integration-${{ matrix.os }}-${{ matrix.shard }}
+          path: tests/integration/results/

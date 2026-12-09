@@ -23,7 +23,8 @@ before any Python start), inside_compiled (ty after an install that compiles byt
 Plus, per cell: Python imports the same files with pep660-static used either way, and using it from
 outside changes nothing in the environment or the project.
 
-Usage:  uv run python score.py      Writes results/summary.md and results/checks.json.
+Usage:  python tests/integration/score.py     Writes results/summary.md and results/checks.json;
+exits 1 if a check other than the editable install alone (and ty before any Python start) fails.
 """
 
 import json
@@ -181,58 +182,59 @@ def unchanged_checks(row: Json) -> list[Json]:
     return out
 
 
-def main() -> None:
+def main() -> int:
     raw = json.loads((RESULTS / "raw.json").read_text())
+    sets: list[str] = raw["meta"]["sets"]
     fixtures = {f.id: f for f in FIXTURES}
     normals = {r["case"]: r["normal"] for r in raw["normal"] if "error" not in r}
     checks: list[Json] = []
     for row in raw["cells"]:
         cell = {"case": row["case"], "frontend": row["frontend"]}
         if "error" in row:
-            checks.append({**cell, "column": "harness", "vantage": "-", "tool": "harness", "probe": "-", "where": "-",
-                           "want": ["no error"], "got": row["error"][:200], "pass": False})
+            checks.append({**cell, "set": "-", "column": "harness", "vantage": "-", "tool": "harness", "probe": "-",
+                           "where": "-", "want": ["no error"], "got": row["error"][:200], "pass": False})
             continue
         fx = fixtures[row["case"]]
-        checks += [{**cell, **c} for c in python_checks(row, fx) + unchanged_checks(row)]
-        for v in row["vantages"]:
-            alone = row["editable"][v]["status"]
-            normal = normals.get(row["case"], {}).get(v, {}).get("status")
-            inside = dict(row["inside"][v]["status"])
-            inside["ty"] = row["inside_warm"][v]["status"]["ty"]  # ty after one Python start
-            for col, status in (("editable", alone), ("outside", row["outside"][v]["status"]), ("inside", inside),
-                                ("inside_cold", row["inside_cold"][v]["status"]),
-                                ("inside_compiled", row["inside_compiled"][v]["status"])):
-                checks += [{**cell, **c} for c in judge(row, fx, v, col, status, alone, normal)]
+        checks += [{**cell, "set": "-", **c} for c in python_checks(row, fx) + unchanged_checks(row)]
+        for s in sets:
+            for v in row["vantages"]:
+                alone = row["editable"][s][v]["status"]
+                normal = normals.get(row["case"], {}).get(s, {}).get(v, {}).get("status")
+                inside = dict(row["inside"][s][v]["status"])
+                inside["ty"] = row["inside_warm"][s][v]["status"]["ty"]  # ty after one Python start
+                for col, status in (("editable", alone), ("outside", row["outside"][s][v]["status"]), ("inside", inside),
+                                    ("inside_cold", row["inside_cold"][s][v]["status"]),
+                                    ("inside_compiled", row["inside_compiled"][s][v]["status"])):
+                    checks += [{**cell, "set": s, **c} for c in judge(row, fx, v, col, status, alone, normal)]
     (RESULTS / "checks.json").write_text(json.dumps(checks, indent=1))
 
-    lines = [f"# Matrix results", "",
-             f"Generated {raw['meta']['generated']} on {raw['meta']['platform']}, {raw['meta']['wheel']}. "
-             f"Tools: {', '.join(f'{k} {v}' for k, v in raw['meta']['tools'].items())}.", "",
-             f"{len({r['case'] for r in raw['cells']})} cases, {len(raw['cells'])} case-installer runs, "
-             f"{len(normals)} normal installs as reference.", "",
-             "| | Checks | Passed | Failed | Failed by tool |", "|---|---:|---:|---:|---|"]
-    for col in ("python", *COLUMNS, "unchanged", "harness"):
-        cs = [c for c in checks if c["column"] == col]
+    meta = raw["meta"]
+    lines = ["# Integration results", "",
+             f"{meta['generated']}, {meta['platform']}, shard {meta['shard']}, {meta['wheel']}.", "",
+             f"{len({r['case'] for r in raw['cells']})} cases, {len(raw['cells'])} editable installs, "
+             f"{len(normals)} normal installs as reference.", ""]
+    rows = [("-", "python"), *((s, col) for s in sets for col in COLUMNS), ("-", "unchanged"), ("-", "harness")]
+    lines += ["| Checkers | | Checks | Passed | Failed | Failed by tool |", "|---|---|---:|---:|---:|---|"]
+    for s, col in rows:
+        cs = [c for c in checks if c["column"] == col and c["set"] == s]
         if not cs:
             continue
         failed = [c for c in cs if not c["pass"]]
         by_tool = ", ".join(f"{t} {n}" for t, n in sorted(Counter(c["tool"] for c in failed).items())) or "-"
-        lines.append(f"| {NAMES.get(col, col)} | {len(cs)} | {len(cs) - len(failed)} | {len(failed)} | {by_tool} |")
-    same = Counter(c["tool"] for c in checks if c["column"] == "outside" and c.get("why"))
-    lines += ["", "Answers that differ from Python but are the same with a normal install (the tool's own "
-              f"behaviour, counted as passing), pep660-static used from outside: "
-              f"{', '.join(f'{t} {n}' for t, n in sorted(same.items())) or 'none'}.", ""]
-    failing = defaultdict(list)
+        versions = ", ".join(f"{k} {v}" for k, v in meta["versions"][s].items()) if s != "-" else ""
+        lines.append(f"| {versions} | {NAMES.get(col, col)} | {len(cs)} | {len(cs) - len(failed)} | {len(failed)} | {by_tool} |")
+    failing: dict[tuple[str, str, str], list[str]] = defaultdict(list)
     for c in checks:
         if not c["pass"] and c["column"] not in ("editable", "inside_cold"):
-            failing[(c["column"], c["case"])].append(f"{c['frontend']}/{c['vantage']} {c['tool']} {c['probe']}: "
-                                                     f"want {'|'.join(c['want'])}, got {c['got']}")
-    lines.append("## Failing checks (pep660-static and Python)" if failing else "No failing check for pep660-static or Python.")
-    for (col, case), items in sorted(failing.items()):
-        lines.append(f"- **{col}**, {case}: " + "; ".join(items[:6]) + (" …" if len(items) > 6 else ""))
+            failing[(c["set"], c["column"], c["case"])].append(
+                f"{c['frontend']}/{c['vantage']} {c['tool']} {c['probe']}: want {'|'.join(c['want'])}, got {c['got']}")
+    lines += ["", "## Failing checks" if failing else "No failing check."]
+    for (s, col, case), items in sorted(failing.items()):
+        lines.append(f"- **{s} {col}**, {case}: " + "; ".join(items[:6]) + (" …" if len(items) > 6 else ""))
     (RESULTS / "summary.md").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
+    return 1 if failing else 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

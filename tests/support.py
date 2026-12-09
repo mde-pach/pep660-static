@@ -2,13 +2,12 @@
 working finders so Python's own behaviour is the oracle), a probe of what Python imports, and a
 simulation of what static tools resolve (first regular package wins, PEP 420 merge, PEP 561 stubs)."""
 
-import contextlib
 import json
 import os
 import shutil
 import subprocess
 import sys
-from collections.abc import Iterator, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from importlib.machinery import EXTENSION_SUFFIXES
 from pathlib import Path
@@ -208,7 +207,6 @@ def skbuild(sp: Path, name: str, source: dict[str, str], wheel: dict[str, str], 
 MESON = '''\
 import importlib.machinery
 import importlib.util
-import contextlib
 import json
 import os
 import sys
@@ -465,30 +463,6 @@ def overlay(sp: Path, view: str = "main") -> dict[str, str]:
 def _is_link(path: Path) -> bool:
     """A symbolic link, or a junction (the Windows fallback when symbolic links are refused)."""
     return path.is_symlink() or getattr(os.lstat(path), "st_reparse_tag", 0) == links.MOUNT_POINT
-
-
-@contextlib.contextmanager
-def read_only(folder: Path) -> Iterator[None]:
-    """Nothing can be created in `folder`. Windows ignores the read-only mode of folders: deny writing."""
-    if sys.platform == "win32":
-        rule = ["*S-1-1-0"]  # Everyone, owner included: a deny rule wins over the owner's rights
-        # specific rights: add a file (WD), add a folder (AD), delete a child (DC)
-        subprocess.run(["icacls", str(folder), "/deny", f"{rule[0]}:(WD,AD,DC)"], check=True, capture_output=True)
-    else:
-        os.chmod(folder, 0o500)
-    try:
-        try:
-            os.mkdir(folder / "probe")
-        except PermissionError:
-            pass
-        else:
-            raise AssertionError(f"{folder} is still writable")
-        yield
-    finally:
-        if sys.platform == "win32":
-            subprocess.run(["icacls", str(folder), "/remove:d", "*S-1-1-0"], check=True, capture_output=True)
-        else:
-            os.chmod(folder, 0o700)
 
 
 def venv_python(venv: Path) -> Path:

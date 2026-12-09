@@ -7,7 +7,7 @@ import textwrap
 from pathlib import Path
 
 import pytest
-from support import SRC, env, files, overlay, probe, read_only, setuptools
+from support import SRC, env, files, overlay, probe, setuptools
 
 from pep660_static import _startup, build, links
 from pep660_static.__main__ import main
@@ -36,12 +36,12 @@ def test_errors_are_swallowed_and_previous_state_kept(tmp_path: Path) -> None:
     old = generation(sp)
     files(tmp_path / "repo", {"new/__init__.py": ""})
     setuptools(sp, "pnew", {"pnew": f"{tmp_path}/repo/new"})
-    (sp / "_pep660_static.d/gen-blocker").mkdir()
-    with read_only(sp / "_pep660_static.d"):  # the rebuild cannot write
-        quiet = probe(sp, ["psix", "pnew"], debug=False)
-        assert quiet.stderr == "" and generation(sp) == old
-        assert quiet.path.index(str(sp / "_pep660_static/main")) == quiet.path.index(str(sp)) + 1
-        assert "Traceback" in probe(sp, [], debug=True).stderr
+    # the rebuild fails: a start-up file read before ours breaks its planning step (the same on every system)
+    (sp / "000_break.pth").write_text("import pep660_static.resolve; pep660_static.resolve.plan = None\n")
+    quiet = probe(sp, ["psix", "pnew"], debug=False)
+    assert quiet.stderr == "" and generation(sp) == old
+    assert quiet.path.index(str(sp / "_pep660_static/main")) == quiet.path.index(str(sp)) + 1
+    assert "Traceback" in probe(sp, [], debug=True).stderr
 
 
 def test_disable_skips_rebuilding(tmp_path: Path) -> None:

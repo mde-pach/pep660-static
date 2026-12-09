@@ -278,7 +278,7 @@ def _fixtures() -> list[Fixture]:
         {"pyproject.toml": build_system(PDM_BACKEND, "pdm.backend") + project("ppdml")
          + '[tool.pdm.build]\npackage-dir = "lib"\neditable-backend = "editables"\n', **pkg("lib/ppdml")},
         (Module("ppdml", "lib/ppdml"),),
-        unreachable=("ppdml.core@uv", "ppdml.core@pdm"),  # uv and pdm do not install the `editables` runtime dependency
+        unreachable=("ppdml.core@uv", "ppdml.core@pdm", "ppdml.core@poetry"),  # uv, pdm and poetry do not install the `editables` runtime dependency
     ))
 
     # --- hatchling ---------------------------------------------------------------------
@@ -287,7 +287,7 @@ def _fixtures() -> list[Fixture]:
         "hatch-src@exact", "hatchling, src/ layout, dev-mode-exact",
         {"pyproject.toml": hb + project("peight") + "[tool.hatch.build]\ndev-mode-exact = true\n", **pkg("src/peight")},
         (Module("peight", "src/peight"),),
-        unreachable=("peight.core@uv", "peight.core@pdm"),  # uv and pdm do not install the `editables` runtime dependency
+        unreachable=("peight.core@uv", "peight.core@pdm", "peight.core@poetry"),  # uv, pdm and poetry do not install the `editables` runtime dependency
     ))
     fx.append(Fixture(
         "hatch-renamed", "hatchling, wheel sources rename code/impl -> pnine",
@@ -315,7 +315,7 @@ def _fixtures() -> list[Fixture]:
         {"pyproject.toml": build_system(PDM_BACKEND, "pdm.backend") + project("ppdme")
          + '[tool.pdm.build]\neditable-backend = "editables"\n', **pkg("src/ppdme")},
         (Module("ppdme", "src/ppdme"),),
-        unreachable=("ppdme.core@uv", "ppdme.core@pdm"),  # uv and pdm do not install the `editables` runtime dependency
+        unreachable=("ppdme.core@uv", "ppdme.core@pdm", "ppdme.core@poetry"),  # uv, pdm and poetry do not install the `editables` runtime dependency
     ))
     fx.append(Fixture(
         "poetry-lib", "poetry-core, packages include from lib",
@@ -557,7 +557,7 @@ def issue_fixtures() -> list[Fixture]:
         "hatch-flat@exact", "hatchling, flat layout, dev-mode-exact",
         {"pyproject.toml": HB + project("phfe") + "[tool.hatch.build]\ndev-mode-exact = true\n", **pkg("phfe")},
         (Module("phfe", "phfe"),),
-        unreachable=("phfe.core@uv", "phfe.core@pdm"),  # uv and pdm do not install the `editables` runtime dependency
+        unreachable=("phfe.core@uv", "phfe.core@pdm", "phfe.core@poetry"),  # uv, pdm and poetry do not install the `editables` runtime dependency
     ))
     fx.append(Fixture(
         "uvbuild-flat", "uv_build, module-root = '' (flat layout)",

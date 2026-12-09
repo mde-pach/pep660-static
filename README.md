@@ -1,57 +1,91 @@
 # pep660-static
 
 [![CI](https://github.com/mde-pach/pep660-static/actions/workflows/ci.yml/badge.svg)](https://github.com/mde-pach/pep660-static/actions/workflows/ci.yml)
-![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13%20%7C%203.14%20%7C%203.15-blue)
-![OS](https://img.shields.io/badge/os-linux%20%7C%20macos%20%7C%20windows%20(untested)-lightgrey)
-![Tools](https://img.shields.io/badge/tools-ty%20%7C%20pyright%20%7C%20basedpyright%20%7C%20mypy-green)
+![Python](https://img.shields.io/badge/python-3.11%20to%203.15-blue)
+![OS](https://img.shields.io/badge/os-linux%20%7C%20macos-blue)
+![ty](https://img.shields.io/badge/ty-1.3.0-green)
+![pyright](https://img.shields.io/badge/pyright-1.1.414-green)
+![basedpyright](https://img.shields.io/badge/basedpyright-1.40.2-green)
+![mypy](https://img.shields.io/badge/mypy-2.4.1-green)
 
-Fixes type checkers reporting **unresolved imports for packages installed in editable mode**
-(`pip install -e .`, `uv sync`), when Python itself imports them fine:
+Make packages installed in editable mode visible to type checkers.
 
 ```
-ty            error[unresolved-import]: Cannot resolve imported module `mypkg`
-pyright       error: Import "mypkg" could not be resolved (reportMissingImports)
-mypy          error: Cannot find implementation or library stub for module named "mypkg"  [import-not-found]
+$ pip install -e .
+$ python -c "import mypkg"     # works
+$ ty check
+error[unresolved-import]: Cannot resolve imported module `mypkg`
 ```
 
-**Why:** for many layouts (packages in `lib/`, renamed packages, flat layouts, hatch/pdm exact mode,
-scikit-build-core, meson-python, split namespaces) the editable install is a small program Python
-runs at start-up. Type checkers never run it, so they never find your code.
+Since [PEP 660](https://peps.python.org/pep-0660/), build backends such as setuptools often install a
+project in editable mode as an *import hook*: code that runs when Python starts and tells it where
+your sources are. Type checkers never run code, so they report your package as missing.
 
-**What it does:** reads those install files as data and shows the tools a folder of links laid out
-like a normal install. Tools then see exactly what they would see with the library installed from a
-wheel. What Python imports never changes, and nothing is written into your project.
+pep660-static reads those hooks without running them and shows type checkers your package as if it
+were installed normally. What Python imports does not change.
 
-## Use
+## Installation
 
-Not on PyPI yet: install from a clone of this repository.
-
-**In the project's environment**, once:
+Add it to the environment where your project is installed in editable mode:
 
 ```sh
-uv pip install pep660-static
+uv add --dev git+https://github.com/mde-pach/pep660-static
 ```
-
-ty never starts Python, so it needs one Python start after each install: use
-`uv sync --compile-bytecode` (pip does it already).
-
-**From outside**, without touching the project or its environment:
 
 ```sh
-uv tool install pep660-static
-pep660-static run -- ty check          # also: pyright, basedpyright, mypy
-pep660-static path                     # the folders, to hand to any other tool
+pip install git+https://github.com/mde-pach/pep660-static
 ```
 
-`status` shows what was found; `clean` removes what was generated (`python -m pep660_static clean`).
+```sh
+poetry add --group dev git+https://github.com/mde-pach/pep660-static
+```
 
-## Not covered
+```sh
+pdm add -d "git+https://github.com/mde-pach/pep660-static"
+```
 
-ruff's first-party detection (set `known-first-party`) and mypy skipping packages without `py.typed`
-(ship `py.typed`): these are your settings, not an editable-install problem.
+There is nothing else to do: pyright, basedpyright and mypy find your package from then on.
 
-## More
+ty does not start Python, so it needs Python to have started once after an install. With uv, use
+`uv sync --compile-bytecode`. Otherwise run `python -c ""` once.
 
-[How it works](docs/DESIGN.md) · [Every case handled](docs/SPEC.md) ·
-[Test matrix](matrix/): 74 real layouts × pip, uv, `uv sync`, `setup.py develop` × 5 tools, checked
-against Python and a normal install, in CI.
+## Usage without installing it in your project
+
+Install it once as a tool, and run type checkers through it:
+
+```sh
+uv tool install git+https://github.com/mde-pach/pep660-static     # or: pipx install ...
+
+pep660-static run -- ty check
+pep660-static run -- pyright
+pep660-static run -- mypy src
+```
+
+It finds the project's environment like the type checkers do (`--python`, `VIRTUAL_ENV`, `.venv`,
+then `python` on `PATH`) and writes nothing into the project or its environment.
+
+`pep660-static path` prints the folders to give any other tool (ty: `--extra-search-path`;
+pyright, basedpyright and mypy: `PYTHONPATH`).
+
+## Commands
+
+```sh
+pep660-static status     # editable packages found
+pep660-static refresh    # rebuild now
+pep660-static clean      # remove generated files, before uninstalling
+```
+
+## Supported
+
+| | |
+|---|---|
+| Installers | pip, uv, `uv sync`, `setup.py develop` |
+| Build backends | setuptools, hatchling, pdm-backend, poetry-core, flit-core, uv_build, maturin, meson-python, scikit-build-core |
+| Python | 3.11 to 3.15 |
+| Systems | Linux, macOS (Windows: untested) |
+
+Each of the 74 cases of the [test matrix](matrix/) is installed for real and checked with every type
+checker in CI.
+
+ruff decides what is your own code from your project's folders, not from installs: set
+`known-first-party` for packages outside the root or `src/`. mypy only checks installed packages that ship a `py.typed` file, editable or not.

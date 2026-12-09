@@ -273,8 +273,8 @@ def test_flat_layout_exposes_only_the_package(tmp_path: Path) -> None:
 
 
 def test_exact_child_key_under_a_regular_subpackage(tmp_path: Path) -> None:
-    """Spec 6.2 says Python imports discord.ext.mine only if discord.ext is a namespace; a setuptools
-    finder keyed on the exact name answers it after the path search either way (see DESIGN.md)."""
+    """A setuptools finder keyed on the exact name `discord.ext.mine` answers it after the path search,
+    even when `discord.ext` is a regular package."""
     files(tmp_path / "sp", {"discord/__init__.py": "", "discord/ext/__init__.py": ""})
     repo = files(tmp_path / "repo", {"src/discord/ext/mine/__init__.py": ""})
     setuptools(tmp_path / "sp", "mine", {"discord.ext.mine": f"{repo}/src/discord/ext/mine"})
@@ -283,8 +283,8 @@ def test_exact_child_key_under_a_regular_subpackage(tmp_path: Path) -> None:
 
 
 def test_path_copy_wins_but_setuptools_copy_adds_children(tmp_path: Path) -> None:
-    """Spec 6.3 says tools must see only the path copy; Python also imports dupe.b from the setuptools
-    copy (its finder answers children of mapped names), so the overlay shows both (see DESIGN.md)."""
+    """The path copy of `dupe` wins, but Python also imports `dupe.b` from the setuptools copy (its finder
+    answers children of mapped names), so tools must see both."""
     one = files(tmp_path / "one/src", {"dupe/__init__.py": "", "dupe/a.py": ""})
     two = files(tmp_path / "two", {"dupe/__init__.py": "", "dupe/b.py": ""})
     sp = site(tmp_path)

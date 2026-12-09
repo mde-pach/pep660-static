@@ -1,6 +1,6 @@
-"""Section 10, the second way: installed elsewhere, pointed at an environment where pep660-static is not
-installed. Every case of section 6 is also checked this way by support.check (folders before
-site-packages); here: finding the environment, writing nothing there, the commands, the real tools."""
+"""Used from outside: installed elsewhere, pointed at an environment where pep660-static is not
+installed. Every case is also checked this way by support.check (folders before site-packages);
+here: finding the environment, writing nothing there, the commands, the real tools."""
 
 import os
 import shutil

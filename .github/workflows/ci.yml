@@ -5,6 +5,8 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # The release runs it before publishing.
+  workflow_call:
   schedule:
     - cron: "0 4 * * 1"  # weekly: new releases of Python, installers and build backends
 

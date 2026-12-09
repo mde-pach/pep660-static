@@ -1,67 +1,84 @@
 name: Release
 
-# A published GitHub release uploads to PyPI.
-# Running the workflow by hand uploads to TestPyPI, as a dry run.
+# Builds the wheel and sdist and publishes them to PyPI through trusted
+# publishing (environment `pypi`). Triggered by pushing a version tag that
+# matches the version in pyproject.toml, e.g. v0.1.0, on a commit of main.
+# Nothing is published unless the tests pass and the built wheel runs.
 on:
-  release:
-    types: [published]
-  workflow_dispatch:
+  push:
+    tags: ["v*"]
 
 permissions:
   contents: read
 
 jobs:
+  check-version:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: The tag matches the version
+        run: |
+          version=$(uv version --short)
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME does not match version $version"; exit 1; }
+      - name: The tagged commit is on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "$GITHUB_SHA is not on main"; exit 1; }
+
+  tests:
+    needs: check-version
+    uses: ./.github/workflows/ci.yml
+
   build:
-    runs-on: ubuntu-latest
+    needs: check-version
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
-      - name: Check the tag matches the version
-        if: github.event_name == 'release'
-        run: |
-          version=$(uv version --short)
-          test "${GITHUB_REF_NAME#v}" = "$version" || {
-            echo "::error::tag $GITHUB_REF_NAME does not match version $version in pyproject.toml"
-            exit 1
-          }
       - run: uv build
-      - name: Check the wheel installs and runs
-        run: uvx --from dist/*.whl pep660-static --help
       - uses: actions/upload-artifact@v7
         with:
           name: dist
-          path: dist/
+          path: dist
 
-  testpypi:
-    if: github.event_name == 'workflow_dispatch'
+  # Install the built wheel on each system and run it.
+  smoke:
     needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: testpypi
-      url: https://test.pypi.org/p/pep660-static
-    permissions:
-      id-token: write
+    strategy:
+      fail-fast: true
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/download-artifact@v8
         with:
           name: dist
-          path: dist/
-      - uses: pypa/gh-action-pypi-publish@release/v1
-        with:
-          repository-url: https://test.pypi.org/legacy/
+          path: dist
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Install and run
+        shell: bash
+        run: |
+          uv venv --python 3.12 venv
+          uv pip install --python venv --no-index --find-links dist pep660-static
+          bin=venv/bin; [ -d venv/Scripts ] && bin=venv/Scripts
+          "$bin/pep660-static" --help
+          "$bin/pep660-static" status
 
-  pypi:
-    if: github.event_name == 'release'
-    needs: build
-    runs-on: ubuntu-latest
+  publish:
+    needs: [tests, build, smoke]
+    runs-on: ubuntu-24.04
     environment:
       name: pypi
-      url: https://pypi.org/p/pep660-static
+      url: https://pypi.org/project/pep660-static/
     permissions:
       id-token: write
     steps:
       - uses: actions/download-artifact@v8
         with:
           name: dist
-          path: dist/
-      - uses: pypa/gh-action-pypi-publish@release/v1
+          path: dist
+      # Pinned by commit: this action uploads to PyPI.
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist

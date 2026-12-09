@@ -32,7 +32,7 @@ def interpreter(path: str) -> str:
     """An interpreter, or the one inside a venv folder."""
     if os.path.isdir(path):
         for rel in ("bin/python3", "bin/python", "Scripts/python.exe"):
-            if os.path.isfile(found := os.path.join(path, rel)):
+            if os.path.isfile(found := os.path.join(path, *rel.split("/"))):
                 return found
         raise SystemExit(f"pep660-static: no Python interpreter in {path}")
     return path

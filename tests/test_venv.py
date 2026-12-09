@@ -34,7 +34,7 @@ def test_installed_wheel(tmp_path: Path, wheel: Path) -> None:
     assert path.index(main) == path.index(str(sp)) + 1 and len(path) == len(set(path))
     assert overlay(sp) == {"psix": "link"}
     imported = subprocess.run([str(python), "-c", "import psix; print(psix.__file__)"], capture_output=True, text=True)
-    assert imported.stdout.strip() == f"{repo}/psix/__init__.py"
+    assert os.path.normpath(imported.stdout.strip()) == str(repo / "psix" / "__init__.py")
 
 
 def test_start_file_alone_on_315(tmp_path: Path, wheel: Path) -> None:

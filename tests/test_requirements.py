@@ -7,7 +7,7 @@ import textwrap
 from pathlib import Path
 
 import pytest
-from support import SRC, env, files, overlay, probe, setuptools
+from support import SRC, env, files, overlay, probe, read_only, setuptools
 
 from pep660_static import _startup, build, links
 from pep660_static.__main__ import main
@@ -37,14 +37,11 @@ def test_errors_are_swallowed_and_previous_state_kept(tmp_path: Path) -> None:
     files(tmp_path / "repo", {"new/__init__.py": ""})
     setuptools(sp, "pnew", {"pnew": f"{tmp_path}/repo/new"})
     (sp / "_pep660_static.d/gen-blocker").mkdir()
-    os.chmod(sp / "_pep660_static.d", 0o500)  # the rebuild cannot write
-    try:
+    with read_only(sp / "_pep660_static.d"):  # the rebuild cannot write
         quiet = probe(sp, ["psix", "pnew"], debug=False)
         assert quiet.stderr == "" and generation(sp) == old
         assert quiet.path.index(str(sp / "_pep660_static/main")) == quiet.path.index(str(sp)) + 1
         assert "Traceback" in probe(sp, [], debug=True).stderr
-    finally:
-        os.chmod(sp / "_pep660_static.d", 0o700)
 
 
 def test_disable_skips_rebuilding(tmp_path: Path) -> None:

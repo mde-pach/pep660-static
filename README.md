@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/mde-pach/pep660-static/actions/workflows/ci.yml/badge.svg)](https://github.com/mde-pach/pep660-static/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.11%20to%203.15-blue)
-![OS](https://img.shields.io/badge/os-linux%20%7C%20macos-blue)
+![OS](https://img.shields.io/badge/os-linux%20%7C%20macos%20%7C%20windows-blue)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
 ![ty](https://img.shields.io/badge/ty-0.0.41%20to%201.3.0-green)
@@ -115,7 +115,7 @@ python -m pep660_static clean      # remove generated files, before uninstalling
 | Installers | pip, uv, `uv sync`, poetry, pdm, `setup.py develop` |
 | Build backends | setuptools, hatchling, pdm-backend, poetry-core, flit-core, uv_build, maturin, meson-python, scikit-build-core |
 | Python | 3.11 to 3.15 |
-| Systems | Linux, macOS (Windows: untested) |
+| Systems | Linux, macOS, Windows (type checkers run on Linux and macOS) |
 
 CI installs 74 real projects covering these installers and backends, and checks each one with the
 oldest and the newest version of every type checker in the badges. It also runs the commands of this

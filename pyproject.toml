@@ -19,6 +19,12 @@ classifiers = [
     "Programming Language :: Python :: 3.15",
     "Typing :: Typed",
 ]
+keywords = ["editable", "pep660", "type-checking", "mypy", "pyright", "ty", "ruff"]
+
+[project.urls]
+Homepage = "https://github.com/mde-pach/pep660-static"
+Source = "https://github.com/mde-pach/pep660-static"
+Issues = "https://github.com/mde-pach/pep660-static/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/pep660_static"]

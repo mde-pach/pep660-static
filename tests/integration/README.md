@@ -2,7 +2,8 @@
 
 Real installs, real type checkers. CI runs them; each can also be run by hand.
 
-- `tools.toml`: the installer versions, and three sets of type checker versions (oldest, middle, newest).
+- `tools.toml`: the installer versions, and two sets of type checker versions:
+  the oldest and the newest supported.
   They are installed into `.tools/` and run from there, the way globally installed tools are.
 - `cases.py`: 74 small projects, one per layout or situation (build backend, folder layout, namespace
   packages, a name installed twice, paths with spaces or accents, projects behind a link…). Each says

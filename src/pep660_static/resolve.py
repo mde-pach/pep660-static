@@ -28,11 +28,25 @@ class Overlay:
     before: dict[str, Tree]  # before site-packages: for tools that run Python, where site-packages must lose
 
 
+_names: dict[str, frozenset[str]] = {}  # folder listings of the current plan()
+
+
+def _has(folder: str, name: str) -> bool:
+    """`name` is in `folder` with this exact case, as Python's import requires even where the file system
+    ignores case (Windows, macOS)."""
+    if folder not in _names:
+        try:
+            _names[folder] = frozenset(os.listdir(folder))
+        except OSError:
+            _names[folder] = frozenset()
+    return name in _names[folder]
+
+
 def _child(entry: Tree | Finder, name: str) -> Tree | None:
     if isinstance(entry, dict):
         return entry.get(name)
-    if isinstance(entry, str) and os.path.lexists(path := os.path.join(entry, name)):
-        return path
+    if isinstance(entry, str) and _has(entry, name):
+        return os.path.join(entry, name)
     return None
 
 
@@ -203,6 +217,7 @@ class View:
 
 
 def plan(scan: Scan) -> Overlay:
+    _names.clear()  # folders may have changed since the last plan
     python, tools = View(scan, True), View(scan, False)
     tool_search: Search = [scan.sitedir, *scan.folders]
     python_search: Search = [*tool_search, *(f for f in scan.finders if f.namespaces)]

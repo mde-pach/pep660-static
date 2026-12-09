@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from conftest import UV, install, venv
-from support import env, files, overlay, setuptools
+from support import env, files, overlay, setuptools, venv_python
 
 SHOW = ("import json, sys; print(json.dumps([sys.path, "
         "sum(getattr(h, '__module__', '') == 'pep660_static._startup' for h in sys.path_hooks)]))")  # fmt: skip
@@ -22,7 +22,7 @@ def start(python: Path, **extra: str) -> tuple[list[str], int, str]:
 
 def test_installed_wheel(tmp_path: Path, wheel: Path) -> None:
     sp = venv(tmp_path / "venv")
-    python = tmp_path / "venv/bin/python"
+    python = venv_python(tmp_path / "venv")
     install(python, wheel)
     assert {"00_pep660_static.pth", "00_pep660_static.start"} <= set(os.listdir(sp))
     repo = files(tmp_path / "repo", {"psix/__init__.py": ""})
@@ -39,7 +39,7 @@ def test_installed_wheel(tmp_path: Path, wheel: Path) -> None:
 
 def test_start_file_alone_on_315(tmp_path: Path, wheel: Path) -> None:
     sp = venv(tmp_path / "venv")
-    python = tmp_path / "venv/bin/python"
+    python = venv_python(tmp_path / "venv")
     install(python, wheel)
     (sp / "00_pep660_static.pth").unlink()  # what 3.18+ amounts to: only the .start entry point runs
     repo = files(tmp_path / "repo", {"psix/__init__.py": ""})
@@ -56,7 +56,7 @@ def test_start_file_alone_on_315(tmp_path: Path, wheel: Path) -> None:
 
 def test_uninstall_leaves_python_unchanged_and_silent(tmp_path: Path, wheel: Path) -> None:
     sp = venv(tmp_path / "venv")
-    python = tmp_path / "venv/bin/python"
+    python = venv_python(tmp_path / "venv")
     install(python, wheel)
     repo = files(tmp_path / "repo", {"psix/__init__.py": ""})
     setuptools(sp, "psix", {"psix": f"{repo}/psix"})
@@ -69,7 +69,7 @@ def test_uninstall_leaves_python_unchanged_and_silent(tmp_path: Path, wheel: Pat
 
 def test_clean_command_leaves_nothing_generated(tmp_path: Path, wheel: Path) -> None:
     sp = venv(tmp_path / "venv")
-    python = tmp_path / "venv/bin/python"
+    python = venv_python(tmp_path / "venv")
     install(python, wheel)
     repo = files(tmp_path / "repo", {"psix/__init__.py": ""})
     setuptools(sp, "psix", {"psix": f"{repo}/psix"})

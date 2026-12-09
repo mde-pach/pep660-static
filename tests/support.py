@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from importlib.machinery import EXTENSION_SUFFIXES
 from pathlib import Path
 
-from pep660_static import build
+from pep660_static import build, outside
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
@@ -336,6 +336,14 @@ def probe(sp: Path, names: list[str], startup: bool = True, debug: bool = True, 
 TOOL_SUFFIXES = (".pyi", ".py", *EXTENSION_SUFFIXES)
 
 
+def _exact(folder: str, name: str) -> bool:
+    """Some entry of `folder` starts with `name` in this exact case (a package, module or stub)."""
+    try:
+        return any(n == name or n.startswith(name + ".") for n in os.listdir(folder))
+    except OSError:
+        return False
+
+
 def _locate(paths: list[str], parts: list[str]) -> tuple[str | None, list[str]] | None:
     """(file or None for a namespace, folders) of a dotted name: first regular package or module wins."""
     search: list[str] = paths
@@ -345,6 +353,8 @@ def _locate(paths: list[str], parts: list[str]) -> tuple[str | None, list[str]] 
         found = None
         for entry in search:
             base = os.path.join(entry, part)
+            if not _exact(entry, part):  # Python and type checkers match names with their case
+                continue
             init = next((base + "/__init__" + s for s in TOOL_SUFFIXES if os.path.isfile(base + "/__init__" + s)), None)
             if os.path.isdir(base) and init:
                 found = (init, [base])
@@ -448,3 +458,13 @@ def overlay(sp: Path, view: str = "main") -> dict[str, str]:
     if not folder.is_dir():
         return {}
     return {p.name: "link" if p.is_symlink() or not p.is_dir() else "folder" for p in folder.iterdir()}
+
+
+def venv_python(venv: Path) -> Path:
+    """The interpreter of a venv on this system (bin/python3, or Scripts/python.exe on Windows)."""
+    return Path(outside.interpreter(str(venv)))
+
+
+def venv_site(venv: Path) -> Path:
+    """The site-packages folder of a venv on this system."""
+    return next(p for p in [venv / "Lib" / "site-packages", *venv.glob("lib/*/site-packages")] if p.is_dir())

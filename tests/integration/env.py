@@ -65,21 +65,27 @@ def checker_bin(name: str) -> Path:
 def _venv(folder: Path, packages: list[str]) -> None:
     """A venv holding exactly `packages`, rebuilt when the list changes."""
     stamp = folder / "pinned.txt"
-    if stamp.is_file() and stamp.read_text() == "\n".join(packages):
+    python = folder / "bin" / "python"
+    if stamp.is_file() and stamp.read_text() == "\n".join(packages) and python.exists() and subprocess.run(
+            [str(python), "-c", ""], capture_output=True).returncode == 0:  # restored from a cache: still usable
         return
     uv = shutil.which("uv")
     if uv is None:
         raise SystemExit("uv is needed to install the tools (https://docs.astral.sh/uv/)")
     shutil.rmtree(folder, ignore_errors=True)
     subprocess.run([uv, "venv", "-q", "--python", "3.13", str(folder)], check=True)
-    subprocess.run([uv, "pip", "install", "-q", "--python", str(folder / "bin" / "python"), *packages], check=True)
+    subprocess.run([uv, "pip", "install", "-q", "--python", str(python), *packages], check=True)
     stamp.write_text("\n".join(packages))
 
 
 def ensure_tools(sets: list[str]) -> None:
+    """Install the tools, then run pyright once per version: it downloads its own package on first use,
+    which must not happen in several checks at once."""
+    os.environ.setdefault("PYRIGHT_PYTHON_CACHE_DIR", str(TOOLS / "pyright-cache"))
     _venv(TOOLS / "installers", [f"{k}=={v}" for k, v in CONFIG["installers"].items()])
     for name in sets:
         _venv(checker_bin(name).parent, [f"{k}=={v}" for k, v in checker_sets()[name].items()])
+        subprocess.run([str(checker_bin(name) / "pyright"), "--version"], check=True, capture_output=True)
 
 
 def tool_versions(sets: list[str]) -> Json:

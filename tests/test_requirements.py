@@ -59,13 +59,13 @@ def test_disable_skips_rebuilding(tmp_path: Path) -> None:
 
 def test_package_removed_but_startup_files_left(tmp_path: Path) -> None:
     sp = installed(tmp_path)
-    script = "import site, sys; site.addsitedir(sys.argv[1]); print(sys.path)"
+    script = "import site, sys; site.addsitedir(sys.argv[1]); print(*sys.path, sep='\\n')"
     run = subprocess.run([sys.executable, "-B", "-I", "-S", "-c", script, str(sp)], capture_output=True, text=True, env=env())
     assert run.returncode == 0 and run.stderr == ""  # 00 line: package not found, silent
-    assert str(sp / "_pep660_static/main") in run.stdout
+    assert str(sp / "_pep660_static/main") in run.stdout.splitlines()
     (sp / "00_pep660_static.pth").unlink()  # pip removed the package; the generated 01 file stays
     run = subprocess.run([sys.executable, "-B", "-I", "-S", "-c", script, str(sp)], capture_output=True, text=True, env=env())
-    assert run.stderr == "" and str(sp / "_pep660_static/main") not in run.stdout  # not importable by Python
+    assert run.stderr == "" and str(sp / "_pep660_static/main") not in run.stdout.splitlines()  # not importable by Python
 
 
 # ---- 5: start-up is cheap ------------------------------------------------------------------------

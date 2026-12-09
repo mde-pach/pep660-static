@@ -55,13 +55,14 @@ def switch(target: str, path: str) -> None:
     tmp = path + ".new"
     if os.path.lexists(tmp):
         remove(tmp)
-    if _symlink(target, tmp, True):
+    if not _symlink(target, tmp, True):
+        _junction(target, tmp)
+    try:
         os.replace(tmp, path)
-        return
-    _junction(target, tmp)  # Windows cannot replace a folder: remove the old link, then rename
-    if os.path.lexists(path):
-        remove(path)
-    os.rename(tmp, path)
+    except OSError:  # Windows cannot replace a link to a folder: remove the old one, then rename
+        if os.path.lexists(path):
+            remove(path)
+        os.rename(tmp, path)
 
 
 def remove(path: str) -> None:

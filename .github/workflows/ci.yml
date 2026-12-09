@@ -2,6 +2,7 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
   schedule:
@@ -14,46 +15,71 @@ concurrency:  # a new push cancels the run of the previous one
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  UV_PYTHON_PREFERENCE: only-managed  # Pythons installed by uv: cached with uv's own cache
+  PYRIGHT_PYTHON_CACHE_DIR: ${{ github.workspace }}/tests/integration/.tools/pyright-cache
+
 jobs:
   tests:
-    name: tests ${{ matrix.os }} py${{ matrix.python }} ${{ matrix.links }}
+    name: tests ${{ matrix.os }} py${{ matrix.python }}
     runs-on: ${{ matrix.os }}
-    # Windows support is written but has never run on Windows: report it without failing the run yet
-    continue-on-error: ${{ matrix.os == 'windows-latest' }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python: ["3.11", "3.12", "3.13", "3.14", "3.15"]
-        links: [symlink, fallback]  # fallback: as if symbolic links were refused (junctions, hard links)
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-      - name: pytest
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v10
+        with:
+          cache-python: true
+          cache-suffix: tests-${{ matrix.python }}
+      - name: pytest (symbolic links)
+        shell: bash
+        run: uv run --isolated --python ${{ matrix.python }} --with pytest -- pytest -q -p no:cacheprovider
+      - name: pytest (as if symbolic links were refused)
+        if: success() || failure()
         shell: bash
         env:
-          PEP660_STATIC_LINKS: ${{ matrix.links == 'fallback' && 'fallback' || '' }}
+          PEP660_STATIC_LINKS: fallback
         run: uv run --isolated --python ${{ matrix.python }} --with pytest -- pytest -q -p no:cacheprovider
 
   typing:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-      - name: mypy --strict (package and tests)
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v10
+        with:
+          cache-python: true
+          cache-suffix: typing
+      - name: mypy --strict
         run: uv run --isolated --with mypy --with pytest -- mypy
 
   readme:
     # every command of the README, run as written, with the newest checkers
     name: readme ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v10
+        with:
+          cache-python: true
+          cache-suffix: integration
+          cache-dependency-glob: |
+            pyproject.toml
+            tests/integration/tools.toml
+            tests/integration/cases.py
+      - uses: actions/cache@v4
+        with:
+          path: tests/integration/.tools
+          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tests/integration/tools.toml') }}
       - name: pytest
         env:
           PEP660_STATIC_INTEGRATION: "1"
@@ -65,24 +91,37 @@ jobs:
     if: github.event_name != 'pull_request'
     name: integration ${{ matrix.os }} ${{ matrix.shard }}/6
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 240
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
         shard: [1, 2, 3, 4, 5, 6]
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v10
+        with:
+          cache-python: true
+          cache-suffix: integration
+          cache-dependency-glob: |
+            pyproject.toml
+            tests/integration/tools.toml
+            tests/integration/cases.py
+      - uses: actions/cache@v4
+        with:
+          path: tests/integration/.tools
+          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tests/integration/tools.toml') }}
       - name: run
         run: |
           git config --global user.name integration
           git config --global user.email integration@example.invalid
-          uv run --no-project --python 3.13 python tests/integration/run.py --shard ${{ matrix.shard }}/6 --jobs 4
+          uv run --no-project --python 3.13 python tests/integration/run.py --shard ${{ matrix.shard }}/6 --jobs 6
       - name: score
         run: |
-          set -o pipefail
-          uv run --no-project --python 3.13 python tests/integration/score.py >> "$GITHUB_STEP_SUMMARY"
+          uv run --no-project --python 3.13 python tests/integration/score.py > summary.txt || status=$?
+          cat summary.txt >> "$GITHUB_STEP_SUMMARY"
+          sed -n '/Failing checks/,$p' summary.txt
+          exit ${status:-0}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

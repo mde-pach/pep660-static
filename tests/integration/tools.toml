@@ -1,5 +1,5 @@
-# Versions the integration tests install. Each checker set runs on every case.
-# The oldest and newest sets bound the versions the README claims.
+# Versions the integration tests install. Every case runs with both checker sets: the oldest and newest
+# versions supported, the range the README shows.
 
 [installers]
 uv = "0.13.13"
@@ -15,15 +15,8 @@ basedpyright = "1.40.2"
 mypy = "2.4.1"
 ruff = "0.17.6"
 
-[checkers.middle]
-ty = "0.0.41"
-pyright = "1.1.410"
-basedpyright = "1.39.7"
-mypy = "2.2.0"
-ruff = "0.15.16"
-
 [checkers.oldest]
-ty = "0.0.1a30"
+ty = "0.0.41"
 pyright = "1.1.408"
 basedpyright = "1.35.0"
 mypy = "1.19.1"

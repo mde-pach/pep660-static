@@ -47,7 +47,8 @@ def find_python(explicit: str | None = None) -> str:
         if (parent := os.path.dirname(folder)) == folder:
             break
         folder = parent
-    if found := shutil.which("python3") or shutil.which("python"):
+    names = ("python", "python3") if sys.platform == "win32" else ("python3", "python")  # python3: a stub on Windows
+    if found := shutil.which(names[0]) or shutil.which(names[1]):
         return found
     raise SystemExit("pep660-static: no Python environment found; pass --python")
 

@@ -292,4 +292,14 @@ def test_path_copy_wins_but_setuptools_copy_adds_children(tmp_path: Path) -> Non
     setuptools(sp, "pb", {"dupe": f"{two}/dupe"})
     assert check(tmp_path, ["dupe", "dupe.a", "dupe.b"]) == {"dupe": "folder"}
     found = probe(sp, ["dupe", "dupe.b"], startup=False).mods
-    assert found["dupe"] is not None and str(one) in str(found["dupe"][0]) and str(two) in str(found["dupe.b"])
+    assert found["dupe"] is not None and str(one) in str(found["dupe"][0]) and found["dupe.b"] is not None and str(two) in str(found["dupe.b"][0])
+
+
+def test_names_match_with_their_case(tmp_path: Path) -> None:
+    """site-packages holds `Pcase`, the editable install maps `pcase`: Python's import compares names with
+    their case even where the file system does not (Windows, macOS), so `pcase` comes from the editable."""
+    repo = files(tmp_path / "repo", {"pcase/__init__.py": ""})
+    sp = site(tmp_path)
+    files(sp, {"Pcase/__init__.py": ""})
+    setuptools(sp, "pcase", {"pcase": f"{repo}/pcase"})
+    assert check(tmp_path, ["pcase", "Pcase"]) == {"pcase": "link"}

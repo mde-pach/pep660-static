@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from support import ROOT, env
+from support import ROOT, env, venv_site
 
 UV = os.environ.get("UV") or shutil.which("uv") or "uv"
 
@@ -14,10 +14,7 @@ UV = os.environ.get("UV") or shutil.which("uv") or "uv"
 def venv(path: Path) -> Path:
     """A venv of the Python running the tests; returns its site-packages."""
     subprocess.run([UV, "venv", "-q", "--python", sys.executable, str(path)], check=True, env=env())
-    out = subprocess.run([str(path / "bin/python"), "-S", "-c", "import sys; print(sys.version_info[:2])"],
-                         capture_output=True, text=True, check=True).stdout  # fmt: skip
-    major, minor = eval(out)
-    return path / f"lib/python{major}.{minor}/site-packages"
+    return venv_site(path)
 
 
 @pytest.fixture(scope="session")

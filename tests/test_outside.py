@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 from conftest import install, venv
-from support import ROOT, SRC, env, files, setuptools, snapshot
+from support import ROOT, SRC, env, files, setuptools, snapshot, venv_python, venv_site
 
 from pep660_static import outside
 
@@ -62,13 +62,13 @@ def test_path_writes_nothing_into_project_or_environment(target: Path, tmp_path:
     again = cli("path", PEP660_STATIC_CACHE=str(tmp_path / "cache"), VIRTUAL_ENV="", cwd=target)  # finds .venv
     assert again.stdout == first.stdout and os.readlink(Path(folders[0]).parent) == gen  # fresh: no rebuild
     files(tmp_path / "lib", {"psix2/__init__.py": ""})
-    setuptools(next((target / ".venv/lib").glob("*/site-packages")), "psix2", {"psix2": f"{tmp_path}/lib/psix2"})
+    setuptools(venv_site(target / ".venv"), "psix2", {"psix2": f"{tmp_path}/lib/psix2"})
     cli("path", "--python", str(target / ".venv"), PEP660_STATIC_CACHE=str(tmp_path / "cache"))
     assert "psix2" in os.listdir(folders[1])  # rebuilt because something changed
 
 
 def test_find_python(target: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    python = str(target / ".venv/bin/python3")
+    python = str(venv_python(target / ".venv"))
     assert outside.find_python(str(target / ".venv")) == python
     assert outside.find_python(python) == python
     monkeypatch.setenv("VIRTUAL_ENV", str(target / ".venv"))
@@ -78,7 +78,7 @@ def test_find_python(target: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPat
     monkeypatch.chdir(deep)
     assert outside.find_python() == python
     monkeypatch.chdir(tmp_path)
-    assert outside.find_python() == shutil.which("python3")
+    assert outside.find_python() in {shutil.which("python3"), shutil.which("python")}
 
 
 def test_base_python_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -88,22 +88,22 @@ def test_base_python_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_uses_the_result_of_a_first_way_install(target: Path, tmp_path: Path, wheel: Path) -> None:
-    install(target / ".venv/bin/python", wheel)
-    subprocess.run([str(target / ".venv/bin/python"), "-c", ""], check=True, env=env())
+    install(venv_python(target / ".venv"), wheel)
+    subprocess.run([str(venv_python(target / ".venv")), "-c", ""], check=True, env=env())
     folders = cli("path", "--python", str(target / ".venv"), PEP660_STATIC_CACHE=str(tmp_path / "cache")).stdout.split()
-    assert folders and all("site-packages/_pep660_static" in f for f in folders) and not (tmp_path / "cache").exists()
+    assert folders and all(os.path.join("site-packages", "_pep660_static") in f for f in folders) and not (tmp_path / "cache").exists()
 
 
 def test_a_first_way_install_never_started_is_built_by_starting_it(target: Path, tmp_path: Path, wheel: Path) -> None:
-    install(target / ".venv/bin/python", wheel)  # no Python start since: nothing built yet
+    install(venv_python(target / ".venv"), wheel)  # no Python start since: nothing built yet
     folders = cli("path", "--python", str(target / ".venv"), PEP660_STATIC_CACHE=str(tmp_path / "cache")).stdout.split()
-    assert folders and all("site-packages/_pep660_static" in f for f in folders) and not (tmp_path / "cache").exists()
+    assert folders and all(os.path.join("site-packages", "_pep660_static") in f for f in folders) and not (tmp_path / "cache").exists()
     assert any(os.listdir(f) for f in folders)
 
 
 def test_hook_imports_checked_against_the_target(target: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PEP660_STATIC_CACHE", str(tmp_path / "cache"))
-    sp = next((target / ".venv/lib").glob("*/site-packages"))
+    sp = venv_site(target / ".venv")
     finder = sp / "__editable___psix_0_1_0_finder.py"
     finder.write_text("import pytest\n" + finder.read_text())  # installed where the tests run, not in the target
     assert "pytest" in sys.modules
@@ -114,7 +114,7 @@ def test_hook_imports_checked_against_the_target(target: Path, tmp_path: Path, m
 def test_command_lines(target: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PEP660_STATIC_CACHE", str(tmp_path / "cache"))
     monkeypatch.setenv("PYTHONPATH", "/keep")
-    py = str(target / ".venv/bin/python3")
+    py = str(venv_python(target / ".venv"))
     before, main = outside.folders(py)
     cmd, _ = outside.command(["ty", "check", "app.py"], py)
     assert cmd == ["ty", "check", "--extra-search-path", before, "--extra-search-path", main, "--python", py, "app.py"]
@@ -140,7 +140,7 @@ def test_real_tool(tool: str, target: Path, tmp_path: Path) -> None:
     assert "psix" in plain.stdout  # without pep660-static: psix cannot be resolved
     # pyright runs the environment's interpreter in isolated mode, which writes the bytecode of its .pth
     # hooks into site-packages, with or without pep660-static (the tool's own doing): not compared
-    pycache = next((target / ".venv/lib").glob("*/site-packages")) / "__pycache__"
+    pycache = venv_site(target / ".venv") / "__pycache__"
     pycache.mkdir(exist_ok=True)
     before = snapshot(tmp_path, tmp_path / "cache", tmp_path / "mypy", pycache)
     run = cli("run", "--python", str(target / ".venv"), "--", *cmd, cwd=target, **extra)

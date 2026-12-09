@@ -5,7 +5,7 @@
 ![OS](https://img.shields.io/badge/os-linux%20%7C%20macos-blue)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
-![ty](https://img.shields.io/badge/ty-0.0.1a30%20to%201.3.0-green)
+![ty](https://img.shields.io/badge/ty-0.0.41%20to%201.3.0-green)
 ![pyright](https://img.shields.io/badge/pyright-1.1.408%20to%201.1.414-green)
 ![basedpyright](https://img.shields.io/badge/basedpyright-1.35.0%20to%201.40.2-green)
 ![mypy](https://img.shields.io/badge/mypy-1.19.1%20to%202.4.1-green)
@@ -104,9 +104,9 @@ python -m pep660_static clean      # remove generated files, before uninstalling
 | Python | 3.11 to 3.15 |
 | Systems | Linux, macOS (Windows: untested) |
 
-CI installs 74 real projects covering these installers and backends, and checks each one with three
-versions of every type checker, from the oldest to the newest in the badges. It also runs the
-commands of this README as written.
+CI installs 74 real projects covering these installers and backends, and checks each one with the
+oldest and the newest version of every type checker in the badges. It also runs the commands of this
+README as written.
 
 ruff decides what is your own code from your project's folders, not from installs: set
 `known-first-party` for packages outside the root or `src/`. mypy only checks installed packages that

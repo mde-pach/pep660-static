@@ -366,8 +366,10 @@ def classify(diags: list[Diag], n: int) -> list[str]:
 
 @dataclass
 class Handover:
-    """Folders handed to the checkers the way `pep660-static run` does (empty: nothing handed over)."""
+    """Folders handed to the checkers the way `pep660-static run` does (empty: nothing handed over), and
+    pep660-static itself, which ruff is run through (`pep660-static run -- ruff check`)."""
     folders: list[str] = field(default_factory=list)
+    tool: Path | None = None
 
 
 def run_checkers(fx: Fixture, env: Env, folder: Path, hand: Handover, project: bool, bin: Path) -> Json:
@@ -403,7 +405,9 @@ def run_checkers(fx: Fixture, env: Env, folder: Path, hand: Handover, project: b
     probe_dir.mkdir(parents=True, exist_ok=True)
     for i, m in enumerate(fx.modules):
         (probe_dir / f"probe_{i}.py").write_text(f"import os\n\nimport aaa_third\n\nimport {m.name}\n\nprint(os, aaa_third, {m.name})\n")
-    p = sh([str(bin / "ruff"), "check", "--no-cache", "--select", "I001", "--output-format", "json", "tests/ruff_probe"], folder)
+    via = [str(hand.tool), "run", "--python", env.target, "--"] if hand.tool else []
+    p = sh([*via, str(bin / "ruff"), "check", "--no-cache", "--select", "I001", "--output-format", "json", "tests/ruff_probe"],
+           folder)
     try:
         flagged = {Path(x["filename"]).stem for x in json.loads(p.out)}
         res["ruff"] = ["third_party" if f"probe_{i}" in flagged else "ok" for i in range(n)]

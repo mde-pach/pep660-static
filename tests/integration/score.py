@@ -17,6 +17,9 @@ What a tool should answer comes from what Python does (imports run with `-I`, as
 An answer also passes when the same tool gives it with the library installed normally ("normal"):
 that is the tool's own behaviour, not something editable installs cause.
 
+ruff never reads the environment: run directly, it gets editable code right only where a normal install
+does too; through `pep660-static run` (the outside column) it must always be right.
+
 Columns: editable (nothing done: the problem), outside (pep660-static used from outside the
 environment), inside (installed in the environment; ty after one Python start), inside_cold (ty
 before any Python start), inside_compiled (ty after an install that compiles bytecode).
@@ -85,7 +88,7 @@ def expected(row: Json, fx: Fixture, vantage: str, tool: str, i: int, alone: str
             return {"third_party"}
         if w in ("path", "stub_only"):
             return {"ok", "third_party"}
-        return None if alone is None else {alone}
+        return None if alone is None else {alone, "ok"}  # the project's own code, even if Python cannot import it
     if w == "local":
         return {"ok"} if vantage == "consumer" else None
     if w in ("editable", "stub_only"):
@@ -118,7 +121,9 @@ def judge(row: Json, fx: Fixture, vantage: str, col: str, status: Json, alone: J
             if want is None:
                 continue
             nvals = (normal or {}).get(tool) or []
-            as_normal = col != "editable" and i < len(nvals) and answer(fx, tool, nvals, i) == got
+            # ruff through `pep660-static run` is given the answer: it must be right, whatever a normal install gives
+            strict = col == "editable" or (tool == "ruff" and col == "outside")
+            as_normal = not strict and i < len(nvals) and answer(fx, tool, nvals, i) == got
             c = {"column": col, "vantage": vantage, "tool": tool, "probe": fx.modules[i].target(),
                  "where": where(row, fx, i), "want": sorted(want), "got": got, "pass": got in want or as_normal}
             if got not in want and as_normal:

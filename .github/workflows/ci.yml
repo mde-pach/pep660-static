@@ -30,8 +30,8 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python: ["3.11", "3.12", "3.13", "3.14", "3.15"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v10
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           cache-python: true
           cache-suffix: tests-${{ matrix.python }}
@@ -49,8 +49,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v10
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           cache-python: true
           cache-suffix: typing
@@ -67,8 +67,8 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v10
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           cache-python: true
           cache-suffix: integration
@@ -76,7 +76,7 @@ jobs:
             pyproject.toml
             tests/integration/tools.toml
             tests/integration/cases.py
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: tests/integration/.tools
           key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tests/integration/tools.toml') }}
@@ -98,8 +98,8 @@ jobs:
         os: [ubuntu-latest, macos-latest]
         shard: [1, 2, 3, 4, 5, 6]
     steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v10
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           cache-python: true
           cache-suffix: integration
@@ -107,7 +107,7 @@ jobs:
             pyproject.toml
             tests/integration/tools.toml
             tests/integration/cases.py
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: tests/integration/.tools
           key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tests/integration/tools.toml') }}
@@ -122,7 +122,7 @@ jobs:
           cat summary.txt >> "$GITHUB_STEP_SUMMARY"
           sed -n '/Failing checks/,$p' summary.txt
           exit ${status:-0}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: integration-${{ matrix.os }}-${{ matrix.shard }}

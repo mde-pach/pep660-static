@@ -58,7 +58,8 @@ def editable_cell(fx: Fixture, frontend: Frontend, wheel: Path, tool: Path, sets
         q = sh([str(tool), "path", "--python", env.target], work.root,
                clean_env(PEP660_STATIC_CACHE=str(work.root / "cache")))
         row["outside_path"] = {"code": q.code, "out": q.out[-2000:], "err": q.err[-1500:]}
-        row["outside"] = run_everywhere(fx, env, work, Handover([x for x in q.out.splitlines() if x.strip()]), sets)
+        hand = Handover([x for x in q.out.splitlines() if x.strip()], tool)
+        row["outside"] = run_everywhere(fx, env, work, hand, sets)
         row["outside_changed"] = {"site-packages": changes(site_before, listing(env.site)),
                                   "project": changes(repo_before, listing(work.repo))}
         row["imports_outside"] = imports(fx, env, work)

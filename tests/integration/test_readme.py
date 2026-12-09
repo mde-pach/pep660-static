@@ -40,7 +40,13 @@ package-dir = {mypkg = "lib"}
 
 [tool.setuptools.package-data]
 mypkg = ["py.typed"]
+
+[tool.ruff.lint]
+extend-select = ["I"]
 """
+
+# Sorted as it should be: mypkg is the project's own package, in a group of its own.
+SORTED = 'import os\n\nimport pip\n\nfrom mypkg import f\n\nprint(os, pip, f)\n'
 
 
 def blocks() -> dict[str, list[list[str]]]:
@@ -183,14 +189,16 @@ def test_installation(manager: str, tmp_path: Path, tools: dict[str, str]) -> No
 
 
 def files(folder: Path) -> dict[str, int]:
-    """Every file with its modification time; bytecode and mypy's cache (written by mypy itself) left out."""
+    """Every file with its modification time; bytecode and the caches mypy and ruff write themselves left out."""
     return {str(p.relative_to(folder)): p.lstat().st_mtime_ns for p in folder.rglob("*")
-            if not {"__pycache__", ".mypy_cache"} & set(p.parts)}
+            if not {"__pycache__", ".mypy_cache", ".ruff_cache"} & set(p.parts)}
 
 
 @pytest.mark.parametrize("installer", ["uv tool install", "pipx install"])
 def test_usage_without_installing_it(installer: str, tmp_path: Path, tools: dict[str, str]) -> None:
     repo, _ = editable(tmp_path, "pip", tools)
+    (repo / "probe.py").write_text(SORTED)
+    assert "I001" in run(["ruff", "check", "probe.py"], repo, tools, ok=False).stdout  # alone, ruff disagrees
     before = files(repo)
     bin_dir = tmp_path / "bin"
     env = tools | {"UV_TOOL_DIR": str(tmp_path / "uv-tools"), "UV_TOOL_BIN_DIR": str(bin_dir),
@@ -205,9 +213,14 @@ def test_usage_without_installing_it(installer: str, tmp_path: Path, tools: dict
     for line in runs:
         p = run(shlex.split(line), repo, env, ok=False)
         text = p.stdout + p.stderr
+        if line.endswith("ruff check"):
+            assert p.returncode == 0, f"{line}:\n{text}"  # SORTED.py is left as it is
+            continue
         assert not MISSING.search(text), f"{line}:\n{text}"
         assert WRONG_TYPE.search(text), f"{line}:\n{text}"
     assert run(["pep660-static", "path"], repo, env).stdout.strip()
+    [by_hand] = BLOCKS["stays third-party. To pass that setting yourself:"]
+    assert run(["bash", "-c", by_hand[0]], repo, env).returncode == 0
     assert files(repo) == before  # nothing written into the project or its .venv
 
 

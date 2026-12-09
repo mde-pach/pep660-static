@@ -150,3 +150,79 @@ def test_real_tool(tool: str, target: Path, tmp_path: Path) -> None:
     assert not unresolved, out
     assert "tests" in out  # the library's tests/ is not installed: still unresolved
     assert "Unknown" not in out and "Any" not in out, out  # the revealed types are known
+
+
+# ---- ruff: it never reads the environment, so it is given the project's editable names ----------
+
+SORTED = """\
+import os
+
+import pmine
+import pytest
+
+from mylib import f
+
+print(os, pytest, pmine, f)
+"""
+
+
+@pytest.fixture
+def ruff_project(tmp_path: Path) -> Path:
+    """A project whose package `mylib` is in lib/ (not a ruff source root), installed editable, plus an editable
+    dependency `pmine` worked on outside the project and an editable checkout inside the project's .venv."""
+    proj = files(tmp_path / "proj", {"pyproject.toml": "[project]\nname = 'mylib'\nversion = '0'\n",
+                                     "lib/__init__.py": "def f() -> None: ...\n", "app.py": SORTED})  # fmt: skip
+    sp = venv(proj / ".venv")
+    dep = files(tmp_path / "elsewhere", {"pmine/__init__.py": ""})
+    vcs = files(proj / ".venv/src/pvcs", {"pvcs/__init__.py": ""})
+    setuptools(sp, "mylib", {"mylib": f"{proj}/lib"})
+    setuptools(sp, "pmine", {"pmine": f"{dep}/pmine"})
+    setuptools(sp, "pvcs", {"pvcs": f"{vcs}/pvcs"})
+    return proj
+
+
+def test_own_names_are_the_editable_packages_inside_the_project(ruff_project: Path) -> None:
+    python = outside.find_python(str(ruff_project / ".venv"))
+    assert outside.own_names(python, str(ruff_project)) == {"mylib"}  # pmine: elsewhere; pvcs: in .venv
+
+
+def ruff(cmd: list[str], cwd: Path) -> str:
+    """The file after ruff's import sorting fix (I001)."""
+    subprocess.run([*cmd, "--no-cache", "--select", "I001", "--fix", "app.py"], cwd=cwd, capture_output=True, env=env())
+    return (cwd / "app.py").read_text()
+
+
+@tools
+def test_ruff_sorts_as_with_the_setting_written_by_hand(ruff_project: Path) -> None:
+    plain = ruff([str(TOOLS / "ruff"), "check"], ruff_project)
+    assert plain != SORTED  # alone, ruff calls mylib third-party and merges it into pytest's group
+    (ruff_project / "app.py").write_text(SORTED)
+    by_hand = ruff([str(TOOLS / "ruff"), "check", "--config", 'lint.isort.known-first-party = ["mylib"]'], ruff_project)
+    (ruff_project / "app.py").write_text(SORTED)
+    through = ruff([sys.executable, "-m", "pep660_static", "run", "--python", str(ruff_project / ".venv"), "--",
+                    str(TOOLS / "ruff"), "check"], ruff_project)  # fmt: skip
+    assert through == by_hand == SORTED  # pmine, edited elsewhere, stays with the third-party packages
+
+
+@tools
+def test_ruff_keeps_the_project_settings(ruff_project: Path) -> None:
+    pyproject = ruff_project / "pyproject.toml"
+    pyproject.write_text(pyproject.read_text() + '[tool.ruff.lint.isort]\nknown-first-party = ["other*"]\n'
+                         'known-third-party = ["pmine"]\n')  # fmt: skip
+    cmd = [str(TOOLS / "ruff"), "check", str(ruff_project / "app.py")]
+    python = outside.find_python(str(ruff_project / ".venv"))
+    old = os.getcwd()
+    try:
+        os.chdir(ruff_project / "lib")  # ruff's project root is the folder of its configuration file
+        config = outside.ruff_config(cmd, python)
+    finally:
+        os.chdir(old)
+    assert config == 'lint.isort.known-first-party = ["other*", "mylib"]'
+    out = cli("path", "--for", "ruff", "--python", str(ruff_project / ".venv"), cwd=ruff_project,
+              PATH=f"{TOOLS}{os.pathsep}{os.environ['PATH']}")  # fmt: skip
+    assert out.stdout.strip() == config, out.stderr
+
+
+def test_ruff_format_and_other_tools_unchanged(ruff_project: Path) -> None:
+    python = outside.find_python(str(ruff_project / ".venv"))
+    assert outside.command(["ruff", "format", "app.py"], python)[0] == ["ruff", "format", "app.py"]

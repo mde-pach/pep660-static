@@ -1,14 +1,17 @@
 """Second way: installed anywhere, pointed at a project's environment. Builds the same overlay into a
 per-user cache, writing nothing into the project or the environment, and hands it to the tools."""
 
+import fnmatch
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+from typing import Any
 
-from . import build
+from . import build, discover
 from ._startup import ROOT, stale
 
 # Run with -S -E -s: none of the target's start-up code runs. Without `site`, a venv's prefix is not
@@ -20,6 +23,7 @@ venv = [d for d in (exe, os.path.dirname(exe)) if os.path.isfile(os.path.join(d,
 prefix = {"base": venv[0], "platbase": venv[0]} if venv else {}
 sitedirs = [sysconfig.get_path(k, vars=prefix) for k in ("purelib", "platlib")]
 print(json.dumps({"sitedirs": list(dict.fromkeys(sitedirs)), "suffixes": importlib.machinery.all_suffixes(),
+                  "prefix": venv[0] if venv else sys.prefix,
                   "stdlib": sorted(set(sys.stdlib_module_names) | set(sys.builtin_module_names))}))
 """
 
@@ -65,10 +69,15 @@ def cache_root() -> str:
     return os.path.join(base, "pep660-static")
 
 
+def _info(python: str) -> dict[str, Any]:
+    cmd = [python, "-S", "-E", "-s", "-c", INFO]
+    info: dict[str, Any] = json.loads(subprocess.run(cmd, capture_output=True, text=True, check=True).stdout)
+    return info
+
+
 def folders(python: str) -> list[str]:
     """Refresh if needed; the folders to give tools, in search order (they go before site-packages)."""
-    cmd = [python, "-S", "-E", "-s", "-c", INFO]
-    info = json.loads(subprocess.run(cmd, capture_output=True, text=True, check=True).stdout)
+    info = _info(python)
     out = []
     for sitedir in info["sitedirs"]:
         if not os.path.isdir(sitedir):
@@ -84,10 +93,82 @@ def folders(python: str) -> list[str]:
     return out
 
 
+def _inside(path: str, root: str) -> bool:
+    try:
+        return os.path.commonpath([os.path.realpath(path), root]) == root
+    except ValueError:  # another drive
+        return False
+
+
+def _leaves(tree: discover.Tree) -> list[str]:
+    if isinstance(tree, dict):
+        return [p for t in tree.values() for p in _leaves(t)]
+    return [tree] if isinstance(tree, str) else []
+
+
+def own_names(python: str, root: str) -> set[str]:
+    """Top-level import names that editable installs serve from inside the folder `root`: the project's own
+    code. Editable installs of code elsewhere (a dependency being worked on) are someone else's."""
+    info, root = _info(python), os.path.realpath(root)
+    suffixes, names, prefix = tuple(info["suffixes"]), set(), os.path.realpath(info["prefix"])
+
+    def own(path: str) -> bool:  # in the project, not in its environment (a .venv folder inside it)
+        return _inside(path, root) and not _inside(path, prefix)
+
+    for sitedir in info["sitedirs"]:
+        if not os.path.isdir(sitedir):
+            continue
+        scan = discover.scan(sitedir, suffixes, frozenset(info["stdlib"]))
+        for folder in scan.folders:
+            if own(folder) and os.path.isdir(folder):
+                names |= {n for f in os.listdir(folder) if (n := discover.module_name(f, os.path.join(folder, f), suffixes))}
+        for finder in scan.finders:
+            trees: dict[str, list[discover.Tree]] = {n: [t] for n, t in finder.modules.items()}
+            for extra in (finder.paths, finder.namespaces):
+                for n, ts in extra.items():
+                    trees.setdefault(n, []).extend(ts)
+            names |= {n.split(".")[0] for n, ts in trees.items() if any(own(p) for t in ts for p in _leaves(t))}
+    return {n for n in names if not n.endswith("-stubs") and n not in info["stdlib"]}
+
+
+KNOWN = re.compile(r"^\t(.+?) => Known\((\w+)\),?$")
+
+
+def ruff_settings(argv: list[str]) -> tuple[str, list[str], list[str]]:
+    """What ruff resolves for this command line: its project root (the folder of its configuration file, else
+    the working folder), the project's first-party patterns, and every pattern given a section."""
+    root, first, known = os.getcwd(), list[str](), list[str]()
+    try:
+        out = subprocess.run([*argv, "--show-settings"], capture_output=True, text=True).stdout
+    except OSError:  # ruff not found: its defaults
+        return root, first, known
+    for line in out.splitlines():
+        if line.startswith("Settings path: "):
+            root = os.path.dirname(json.loads(line.removeprefix("Settings path: ")))
+        elif m := KNOWN.match(line):
+            known.append(m.group(1))
+            if m.group(2) == "FirstParty":
+                first.append(m.group(1))
+    return root, first, known
+
+
+def ruff_config(argv: list[str], python: str) -> str:
+    """ruff never reads the environment: its setting that makes the project's editable packages first-party,
+    added to the project's own (names the project already gives a section keep it)."""
+    root, first, known = ruff_settings(argv)
+    ours = sorted(n for n in own_names(python, root) if not any(fnmatch.fnmatchcase(n, k) for k in known))
+    return f"lint.isort.known-first-party = {json.dumps(first + ours)}"
+
+
 def command(argv: list[str], python: str) -> tuple[list[str], dict[str, str]]:
     """The tool's command line and environment, with the folders added the way that tool accepts."""
-    dirs, env = folders(python), dict(os.environ)
+    env = dict(os.environ)
     tool = os.path.basename(argv[0]).lower().removesuffix(".exe")
+    if tool == "ruff":  # ruff check: given the answer, as it never reads the environment
+        if argv[1:2] != ["check"]:
+            return argv, env
+        return [*argv[:2], "--config", ruff_config(argv, python), *argv[2:]], env
+    dirs = folders(python)
     if tool == "ty":  # ty check --extra-search-path F ... --python P
         extra = [a for d in dirs for a in ("--extra-search-path", d)]
         extra += [] if "--python" in argv else ["--python", python]

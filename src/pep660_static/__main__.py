@@ -1,12 +1,13 @@
 """pep660-static: make editable installs visible to static tools.
 
 In the environment:  python -m pep660_static [status|refresh|clean] [--site DIR]
-From outside it:     pep660-static path [--python X]
+From outside it:     pep660-static path [--python X] [--for ruff]
                      pep660-static run [--python X] -- <tool> <args>
 """
 
 import argparse
 import os
+import shutil
 import sys
 import sysconfig
 
@@ -20,9 +21,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("command", nargs="?", default="status", choices=["status", "refresh", "clean", "path", "run"])
     parser.add_argument("--site", default=sysconfig.get_path("purelib"), help="site-packages folder")
     parser.add_argument("--python", help="target interpreter or venv (path, run)")
+    parser.add_argument("--for", dest="tool", choices=["ruff"], help="path: print ruff's --config value instead")
     argv = sys.argv[1:] if argv is None else argv
     at = argv.index("--") if "--" in argv else len(argv)
     args, tool = parser.parse_args(argv[:at]), argv[at + 1 :]
+    if args.command == "path" and args.tool == "ruff":  # ruff check --config "$(pep660-static path --for ruff)"
+        print(outside.ruff_config([shutil.which("ruff") or "ruff", "check"], outside.find_python(args.python)))
+        return 0
     if args.command == "path":
         print("\n".join(outside.folders(outside.find_python(args.python))))
         return 0

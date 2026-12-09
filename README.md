@@ -79,11 +79,24 @@ pep660-static run -- ty check
 pep660-static run -- pyright
 pep660-static run -- basedpyright
 pep660-static run -- mypy app.py
+pep660-static run -- ruff check
 ```
 
 It finds the project's environment like type checkers do (`--python`, `VIRTUAL_ENV`, `.venv`, then
 `python` on `PATH`) and writes nothing into the project or its environment. `pep660-static path`
 prints the folders to give any other tool.
+
+## ruff
+
+ruff never reads the environment, so it sorts your own package with third-party imports when the
+package is not in the project root or `src/`. `pep660-static run -- ruff check` tells ruff which
+packages are your own: the editable installs whose code is inside the project, added to your
+`known-first-party`. An editable install of code elsewhere, such as a dependency you are working on,
+stays third-party. To pass that setting yourself:
+
+```sh
+ruff check --config "$(pep660-static path --for ruff)"
+```
 
 ## Commands
 
@@ -108,9 +121,7 @@ CI installs 74 real projects covering these installers and backends, and checks 
 oldest and the newest version of every type checker in the badges. It also runs the commands of this
 README as written.
 
-ruff decides what is your own code from your project's folders, not from installs: set
-`known-first-party` for packages outside the root or `src/`. mypy only checks installed packages that
-ship a `py.typed` file, editable or not.
+mypy only checks installed packages that ship a `py.typed` file, editable or not.
 
 ## License
 

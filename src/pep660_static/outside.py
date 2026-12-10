@@ -12,7 +12,7 @@ import sys
 from typing import Any
 
 from . import build, discover, links
-from ._startup import DATA, ROOT, stale
+from ._startup import ROOT
 
 WAIT = 120.0  # seconds to wait for another process rebuilding the same overlay (it takes about a second)
 
@@ -90,22 +90,45 @@ def cache_root() -> str:
     return os.path.join(base, "pep660-static")
 
 
+def _stamp(python: str) -> list[object]:
+    """What changes when the interpreter's answers may: the interpreter (the venv's link or copy, and the file
+    it leads to), its venv's pyvenv.cfg, and the question asked."""
+    exe = os.path.dirname(os.path.abspath(python))
+    out: list[object] = [hashlib.sha256(INFO.encode()).hexdigest()]
+    for path, follow in ((python, False), (python, True), (os.path.join(exe, "pyvenv.cfg"), True),
+                         (os.path.join(os.path.dirname(exe), "pyvenv.cfg"), True)):  # fmt: skip
+        try:
+            st = os.stat(path, follow_symlinks=follow)
+            out.append([os.path.realpath(path) if follow else os.path.abspath(path), st.st_mtime_ns, st.st_size])
+        except OSError:
+            out.append(None)
+    return out
+
+
 def _info(python: str) -> dict[str, Any]:
+    """The interpreter's answers (its site-packages folders, module file endings, prefix, standard library
+    names), asked once by running it and kept in the cache until the interpreter or its venv changes."""
+    saved = os.path.join(cache_root(), "interpreters", hashlib.sha256(os.path.abspath(python).encode()).hexdigest()[:16])
+    stamp = _stamp(python)
+    try:
+        with open(saved, encoding="utf-8") as f:
+            kept = json.load(f)
+        if kept["stamp"] == stamp:
+            info: dict[str, Any] = kept["info"]
+            return info
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
     cmd = [python, "-S", "-E", "-s", "-c", INFO]
     try:
-        info: dict[str, Any] = json.loads(subprocess.run(cmd, capture_output=True, text=True, check=True).stdout)
+        info = json.loads(subprocess.run(cmd, capture_output=True, text=True, check=True).stdout)
     except (OSError, ValueError, subprocess.CalledProcessError) as e:
         raise NoEnvironment(f"{python} does not run: {e}") from None
+    try:
+        os.makedirs(os.path.dirname(saved), exist_ok=True)
+        links.write(saved, json.dumps({"stamp": stamp, "info": info}))
+    except OSError:
+        pass  # no cache: asked again next time
     return info
-
-
-def _settled(home: str) -> bool:
-    """Wait until no process is rebuilding the overlay in `home` (an environment's own site-packages: its lock
-    is used only if there, nothing is written into it). False after WAIT seconds."""
-    if not os.path.isdir(os.path.join(home, DATA)):
-        return True
-    with links.lock(os.path.join(home, DATA, "lock"), WAIT) as free:
-        return free
 
 
 def folders(python: str) -> list[str]:
@@ -116,16 +139,11 @@ def folders(python: str) -> list[str]:
     for sitedir in info["sitedirs"]:
         if not os.path.isdir(sitedir):
             continue
-        if os.path.isfile(os.path.join(sitedir, "00_pep660_static.pth")):
-            home = sitedir  # installed the first way: its own start-up keeps that result fresh
-            done = _settled(home)  # its start-up does not wait for a rebuild by another process: wait here
-            if done and stale(sitedir):  # no Python start since the last change: start it, as the first way expects
-                subprocess.run([python, "-c", ""], capture_output=True, check=False)
-                done = _settled(home)
-        else:
-            home = os.path.join(cache_root(), hashlib.sha256(sitedir.encode()).hexdigest()[:16])
-            done = build.refresh(sitedir, home=home, suffixes=tuple(info["suffixes"]), stdlib=frozenset(info["stdlib"]),
-                                 wait=WAIT)  # fmt: skip
+        # always our own copy, also when pep660-static is installed in the environment: that copy is kept up
+        # to date only by the environment's Python starting, and may be another version of pep660-static
+        home = os.path.join(cache_root(), hashlib.sha256(sitedir.encode()).hexdigest()[:16])
+        done = build.refresh(sitedir, home=home, suffixes=tuple(info["suffixes"]), stdlib=frozenset(info["stdlib"]),
+                             wait=WAIT)  # fmt: skip
         if not done:
             raise Busy(f"another process is still rebuilding the overlay of {sitedir} after {WAIT:.0f} s")
         out += [p for view in ("before", "main") if os.path.isdir(p := os.path.join(home, ROOT, view)) and os.listdir(p)]

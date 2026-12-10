@@ -91,18 +91,45 @@ def test_base_python_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     assert outside.folders(base) == [] or all(str(tmp_path) in f for f in outside.folders(base))
 
 
-def test_uses_the_result_of_a_first_way_install(target: Path, tmp_path: Path, wheel: Path) -> None:
+def test_installed_in_the_environment_too_builds_its_own_copy(target: Path, tmp_path: Path, wheel: Path) -> None:
+    """pep660-static also installed in the environment, never started there: path neither starts that Python
+    nor uses that copy (kept up to date only by those starts, maybe by another version): it builds its own."""
     install(venv_python(target / ".venv"), wheel)
-    subprocess.run([str(venv_python(target / ".venv")), "-c", ""], check=True, env=env())
-    folders = cli("path", "--python", str(target / ".venv"), PEP660_STATIC_CACHE=str(tmp_path / "cache")).stdout.split()
-    assert folders and all(os.path.join("site-packages", "_pep660_static") in f for f in folders) and not (tmp_path / "cache").exists()
+    before = snapshot(target / ".venv")
+    out = cli("path", "--python", str(target / ".venv"), PEP660_STATIC_CACHE=str(tmp_path / "cache"))
+    folders = out.stdout.split()
+    assert out.returncode == 0 and folders and all(f.startswith(str(tmp_path / "cache")) for f in folders), out.stderr
+    assert snapshot(target / ".venv") == before  # its start-up never ran: nothing built there
 
 
-def test_a_first_way_install_never_started_is_built_by_starting_it(target: Path, tmp_path: Path, wheel: Path) -> None:
-    install(venv_python(target / ".venv"), wheel)  # no Python start since: nothing built yet
-    folders = cli("path", "--python", str(target / ".venv"), PEP660_STATIC_CACHE=str(tmp_path / "cache")).stdout.split()
-    assert folders and all(os.path.join("site-packages", "_pep660_static") in f for f in folders) and not (tmp_path / "cache").exists()
-    assert any(os.listdir(f) for f in folders)
+def test_interpreter_answers_are_kept(target: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The target's Python runs once; again only when the interpreter, its venv or the question changes."""
+    monkeypatch.setenv("PEP660_STATIC_CACHE", str(tmp_path / "cache"))
+    python = str(venv_python(target / ".venv"))
+    first = outside._info(python)
+    asked = []
+
+    def run(*args: object, **kwargs: object) -> object:
+        asked.append(args)
+        raise RuntimeError("asked")
+
+    with monkeypatch.context() as m:
+        m.setattr(subprocess, "run", run)
+        assert outside._info(python) == first and outside.folders(python) and not asked  # no Python started
+        cfg = target / ".venv" / "pyvenv.cfg"
+        os.utime(cfg, ns=(cfg.stat().st_atime_ns, cfg.stat().st_mtime_ns + 10**9))  # the venv was made again
+        with pytest.raises(RuntimeError):
+            outside._info(python)
+    assert outside._info(python) == first  # asked again, kept again
+    monkeypatch.setattr(outside, "INFO", outside.INFO + "\n# another question\n")
+    with monkeypatch.context() as m:
+        m.setattr(subprocess, "run", run)
+        with pytest.raises(RuntimeError):
+            outside._info(python)
+    with pytest.raises(outside.NoEnvironment):  # a failure is not kept
+        outside._info(str(tmp_path / "missing"))
+    with pytest.raises(outside.NoEnvironment):
+        outside._info(str(tmp_path / "missing"))
 
 
 def test_hook_imports_checked_against_the_target(target: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -216,24 +243,6 @@ def test_path_fails_when_the_rebuild_by_another_process_does_not_end(
     out = capsys.readouterr()
     assert out.out == "" and "still rebuilding" in out.err
     assert outside.folders(python)  # released: built
-
-
-def test_first_way_install_waits_for_its_own_rebuild(target: Path, tmp_path: Path, wheel: Path) -> None:
-    """Installed in the environment: its start-up does not wait for another process's rebuild; path does,
-    then starts it again if the result is still not up to date."""
-    python = venv_python(target / ".venv")
-    install(python, wheel)
-    sp = Path(outside._info(str(python))["sitedirs"][0])
-    with held(str(sp)):  # held before any start: the start-up path runs cannot build
-        proc = subprocess.Popen([sys.executable, "-m", "pep660_static", "path", "--python", str(python)],
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                env=env(PYTHONPATH=str(SRC), PEP660_STATIC_CACHE=str(tmp_path / "cache")))  # fmt: skip
-        time.sleep(2)
-        assert proc.poll() is None
-    out, err = proc.communicate(timeout=60)
-    folders = out.split()
-    assert proc.returncode == 0 and folders and all(str(sp) in f for f in folders), err
-    assert not (tmp_path / "cache").exists()
 
 
 def old_python() -> str:

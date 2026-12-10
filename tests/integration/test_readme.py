@@ -198,6 +198,7 @@ def files(folder: Path) -> dict[str, int]:
 def test_usage_without_installing_it(installer: str, tmp_path: Path, tools: dict[str, str]) -> None:
     repo, _ = editable(tmp_path, "pip", tools)
     (repo / "probe.py").write_text(SORTED)
+    (repo / "extra.toml").write_text('[lint.isort]\nknown-first-party = ["six"]\n')
     assert "I001" in run(["ruff", "check", "probe.py"], repo, tools, ok=False).stdout  # alone, ruff disagrees
     before = files(repo)
     bin_dir = tmp_path / "bin"
@@ -221,6 +222,8 @@ def test_usage_without_installing_it(installer: str, tmp_path: Path, tools: dict
     assert run(["pep660-static", "path"], repo, env).stdout.strip()
     [by_hand] = BLOCKS["stays third-party. To pass that setting yourself:"]
     assert run(["bash", "-c", by_hand[0]], repo, env).returncode == 0
+    [with_options] = BLOCKS["such as `--config extra.toml`, give that command after `--` so they are taken into account:"]
+    assert run(shlex.split(with_options[0]), repo, env).stdout.strip() == 'lint.isort.known-first-party = ["six", "mypkg"]'
     assert files(repo) == before  # nothing written into the project or its .venv
 
 

@@ -242,7 +242,10 @@ def command(argv: list[str], python: str) -> tuple[list[str], dict[str, str]]:
             config = ruff_config(argv, python) if argv[1:2] == ["check"] else None
         except NoRuffSettings:  # ruff itself fails on this command line: let it say why
             config = None
-        return (argv if config is None else [*argv[:2], "--config", config, *argv[2:]]), env
+        if config is None:
+            return argv, env
+        # first: of two overrides of one setting, ruff keeps the first (and any override beats a config file)
+        return [*argv[:2], "--config", config, *argv[2:]], env
     dirs = folders(python)
     if tool == "ty":  # ty check --extra-search-path F ... --python P
         extra = [a for d in dirs for a in ("--extra-search-path", d)]

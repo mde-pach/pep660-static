@@ -198,9 +198,10 @@ def test_ruff_settings_unreadable(tmp_path: Path) -> None:
     target = venv(tmp_path / "proj/.venv").parent  # an environment, but no ruff anywhere
     out = cli("path", "--for", "ruff", cwd=target.parent, **no_python(tmp_path) | {"VIRTUAL_ENV": str(target)})
     assert (out.returncode, out.stdout) == (0, "") and "ruff" in out.stderr  # nothing that would replace the setting
-    out = cli("path", "--for", "ruff", "--ruff", str(tmp_path / "no-ruff"), cwd=target.parent, **no_python(tmp_path))
-    assert (out.returncode, out.stdout) == (1, "")  # named: an error
-    assert cli("path", "--ruff", "x").returncode == 2  # --ruff only with --for ruff
+    out = cli("path", "--for", "ruff", "--", str(tmp_path / "no-ruff"), "check", cwd=target.parent, **no_python(tmp_path))
+    assert (out.returncode, out.stdout) == (1, "")  # a command given: an error
+    assert cli("path", "--", "ruff", "check").returncode == 2  # a command only with --for ruff
+    assert cli("path", "--for", "ruff", "--", "ruff", "format").returncode == 2  # and only ruff check
 
 
 def held(home: str) -> AbstractContextManager[bool]:
@@ -396,10 +397,36 @@ def test_ruff_nothing_to_add_prints_nothing(ruff_project: Path) -> None:
 
 
 @tools
-def test_ruff_read_is_the_named_one(ruff_project: Path) -> None:
-    out = cli("path", "--for", "ruff", "--python", str(ruff_project / ".venv"), "--ruff", str(TOOLS / "ruff"),
+def test_ruff_read_is_the_command_given(ruff_project: Path) -> None:
+    out = cli("path", "--for", "ruff", "--python", str(ruff_project / ".venv"), "--", str(TOOLS / "ruff"), "check",
               cwd=ruff_project, PATH=os.path.dirname(sys.executable))  # fmt: skip  # no ruff on PATH
     assert (out.returncode, out.stdout.strip()) == (0, 'lint.isort.known-first-party = ["mylib"]'), out.stderr
+
+
+def known(cmd: list[str], cwd: Path) -> dict[str, str]:
+    """The sections ruff gives names, as it resolves them for this command."""
+    out = subprocess.run([*cmd, "--show-settings"], cwd=cwd, capture_output=True, text=True, check=True, env=env())
+    return {m.group(1): m.group(2) for line in out.stdout.splitlines() if (m := outside.KNOWN.match(line))}
+
+
+@tools
+def test_ruff_keeps_settings_given_on_the_command_line(ruff_project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A caller adding its own configuration file (Forge's layer) or its own value of the same setting: the
+    value pep660-static gives keeps them, through path given the command, and through run."""
+    (ruff_project / "layer.toml").write_text('[lint.isort]\nknown-first-party = ["six"]\n')
+    ruff_cmd = [str(TOOLS / "ruff"), "check", "--config", "layer.toml"]
+    venv_arg = ["--python", str(ruff_project / ".venv")]
+    out = cli("path", "--for", "ruff", *venv_arg, "--", *ruff_cmd, cwd=ruff_project)
+    assert out.stdout.strip() == 'lint.isort.known-first-party = ["six", "mylib"]', out.stderr
+    final = {"six": "FirstParty", "mylib": "FirstParty"}
+    assert known([*ruff_cmd, "--config", out.stdout.strip()], ruff_project) == final
+    bare = cli("path", "--for", "ruff", *venv_arg, cwd=ruff_project, PATH=f"{TOOLS}{os.pathsep}{os.environ['PATH']}")
+    assert known([*ruff_cmd, "--config", bare.stdout.strip()], ruff_project) == {"mylib": "FirstParty"}  # the gap
+    python = outside.find_python(str(ruff_project / ".venv"))
+    monkeypatch.chdir(ruff_project)  # where run is started
+    assert known(outside.command(ruff_cmd, python)[0], ruff_project) == final
+    inline = [str(TOOLS / "ruff"), "check", "--config", 'lint.isort.known-first-party = ["six"]']
+    assert known(outside.command(inline, python)[0], ruff_project) == final  # ruff keeps the first override: ours
 
 
 def test_ruff_format_and_other_tools_unchanged(ruff_project: Path) -> None:

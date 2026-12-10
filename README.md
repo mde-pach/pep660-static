@@ -98,8 +98,14 @@ stays third-party. To pass that setting yourself:
 ruff check --config "$(pep660-static path --for ruff)"
 ```
 
-It reads the settings of the environment's ruff, else the first on `PATH`; `--ruff <executable>`
-names another.
+The value keeps the list your project already has. If your ruff command adds its own options,
+such as `--config extra.toml`, give that command after `--` so they are taken into account:
+
+```sh
+pep660-static path --for ruff -- ruff check --config extra.toml
+```
+
+Without a command, it asks the environment's ruff, else the first on `PATH`.
 
 ## In scripts, hooks and CI
 
@@ -108,7 +114,7 @@ names another.
 cannot be read, it also prints nothing and exits 0, with a note on stderr, so the tool runs as it
 would without pep660-static; `run` then runs the tool unchanged. When another process is building
 the same folders (two tools starting together), `path` and `run` wait for it. They exit 1 when
-`--python` or `--ruff` names something that does not work, or when that build has not ended after
+`--python` or the ruff command given does not work, or when that build has not ended after
 two minutes.
 
 ## Commands

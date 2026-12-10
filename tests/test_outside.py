@@ -2,17 +2,21 @@
 installed. Every case is also checked this way by support.check (folders before site-packages);
 here: finding the environment, writing nothing there, the commands, the real tools."""
 
+import hashlib
 import os
 import shutil
 import subprocess
 import sys
+import time
+from contextlib import AbstractContextManager
 from pathlib import Path
 
 import pytest
-from conftest import install, venv
+from conftest import UV, install, venv
 from support import ROOT, SRC, env, files, setuptools, snapshot, venv_python, venv_site
 
-from pep660_static import outside
+from pep660_static import __main__, links, outside
+from pep660_static._startup import DATA
 
 TOOLS = ROOT / "tests/integration/.tools/checkers-newest/bin"  # installed by the integration tests
 
@@ -170,6 +174,90 @@ def test_ruff_settings_unreadable(tmp_path: Path) -> None:
     out = cli("path", "--for", "ruff", "--ruff", str(tmp_path / "no-ruff"), cwd=target.parent, **no_python(tmp_path))
     assert (out.returncode, out.stdout) == (1, "")  # named: an error
     assert cli("path", "--ruff", "x").returncode == 2  # --ruff only with --for ruff
+
+
+def held(home: str) -> AbstractContextManager[bool]:
+    """The rebuild lock of an overlay home, as another process rebuilding it would hold it."""
+    os.makedirs(os.path.join(home, DATA), exist_ok=True)
+    return links.lock(os.path.join(home, DATA, "lock"))
+
+
+def cache_home(python: str, cache: Path) -> str:
+    sitedir = outside._info(python)["sitedirs"][0]
+    return os.path.join(cache, hashlib.sha256(sitedir.encode()).hexdigest()[:16])
+
+
+def test_path_waits_for_a_rebuild_by_another_process(target: Path, tmp_path: Path) -> None:
+    """Two tools starting together on a fresh cache: the second waits for the first's result, never answers
+    "nothing to add" from an overlay not built yet."""
+    python = str(venv_python(target / ".venv"))
+    with held(cache_home(python, tmp_path / "cache")) as locked:
+        assert locked
+        cmd = [sys.executable, "-m", "pep660_static", "path", "--python", python]
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                env=env(PYTHONPATH=str(SRC), PEP660_STATIC_CACHE=str(tmp_path / "cache")))  # fmt: skip
+        time.sleep(2)
+        assert proc.poll() is None  # waiting
+    out, err = proc.communicate(timeout=60)
+    assert proc.returncode == 0 and [Path(f).name for f in out.split()] == ["before", "main"], err
+
+
+def test_path_fails_when_the_rebuild_by_another_process_does_not_end(
+    target: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("PEP660_STATIC_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(outside, "WAIT", 0.5)
+    python = str(venv_python(target / ".venv"))
+    with held(cache_home(python, tmp_path / "cache")):
+        with pytest.raises(outside.Busy):
+            outside.folders(python)
+        assert __main__.main(["path", "--python", python]) == 1
+        assert __main__.main(["run", "--python", python, "--", sys.executable, "-c", ""]) == 1
+    out = capsys.readouterr()
+    assert out.out == "" and "still rebuilding" in out.err
+    assert outside.folders(python)  # released: built
+
+
+def test_first_way_install_waits_for_its_own_rebuild(target: Path, tmp_path: Path, wheel: Path) -> None:
+    """Installed in the environment: its start-up does not wait for another process's rebuild; path does,
+    then starts it again if the result is still not up to date."""
+    python = venv_python(target / ".venv")
+    install(python, wheel)
+    sp = Path(outside._info(str(python))["sitedirs"][0])
+    with held(str(sp)):  # held before any start: the start-up path runs cannot build
+        proc = subprocess.Popen([sys.executable, "-m", "pep660_static", "path", "--python", str(python)],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                env=env(PYTHONPATH=str(SRC), PEP660_STATIC_CACHE=str(tmp_path / "cache")))  # fmt: skip
+        time.sleep(2)
+        assert proc.poll() is None
+    out, err = proc.communicate(timeout=60)
+    folders = out.split()
+    assert proc.returncode == 0 and folders and all(str(sp) in f for f in folders), err
+    assert not (tmp_path / "cache").exists()
+
+
+def old_python() -> str:
+    """A Python older than 3.10 (no sys.stdlib_module_names), found by uv; CI installs it."""
+    found = subprocess.run([UV, "python", "find", "3.8"], capture_output=True, text=True, check=False, env=env())
+    if found.returncode:
+        if os.environ.get("CI"):
+            pytest.fail("CI installs Python 3.8 for this test")
+        pytest.skip("no Python 3.8: uv python install 3.8")
+    return found.stdout.strip()
+
+
+def test_target_older_than_python_3_10(tmp_path: Path) -> None:
+    """Only the target runs a small script: an environment on Python 3.8 is served like any other."""
+    subprocess.run([UV, "venv", "-q", "--python", old_python(), str(tmp_path / "old/.venv")], check=True, env=env())
+    sp = venv_site(tmp_path / "old/.venv")
+    assert "python3.8" in str(sp) or sys.platform == "win32"
+    repo = files(tmp_path / "lib", {"setup.py": "", "psix/__init__.py": "VALUE = 1\n", "psix/py.typed": ""})
+    setuptools(sp, "psix", {"psix": f"{repo}/psix"})
+    out = cli("path", "--python", str(tmp_path / "old/.venv"), PEP660_STATIC_CACHE=str(tmp_path / "cache"))
+    assert out.returncode == 0, out.stderr
+    assert os.listdir(out.stdout.split()[-1]) == ["psix"]
+    stdlib = outside._info(str(venv_python(tmp_path / "old/.venv")))["stdlib"]
+    assert {"os", "asyncio", "sys", "distutils", "imp"} <= set(stdlib)  # read from its own library folders
 
 
 def test_command_lines(target: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

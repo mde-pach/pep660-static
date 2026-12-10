@@ -40,6 +40,8 @@ jobs:
         with:
           cache-python: true
           cache-suffix: tests-${{ matrix.python }}
+      - name: Python 3.8, a target older than pep660-static's own Python
+        run: uv python install 3.8
       - name: pytest (symbolic links)
         shell: bash
         run: |

@@ -97,22 +97,28 @@ def write(path: str, data: str) -> None:
 
 
 @contextlib.contextmanager
-def lock(path: str) -> Iterator[bool]:
-    """Non-blocking exclusive lock: yields False when another process holds it."""
+def lock(path: str, wait: float = 0.0) -> Iterator[bool]:
+    """Exclusive lock: yields False when another process still holds it after `wait` seconds (default: no
+    wait, as Python's start-up must never block)."""
     fd = os.open(path, os.O_RDWR | os.O_CREAT)
+    deadline = time.monotonic() + wait
     try:
-        try:
-            if sys.platform == "win32":
-                import msvcrt
+        while True:
+            try:
+                if sys.platform == "win32":
+                    import msvcrt
 
-                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
 
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            yield False
-            return
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    yield False
+                    return
+                time.sleep(0.05)
         yield True
     finally:
         os.close(fd)

@@ -11,20 +11,37 @@ import subprocess
 import sys
 from typing import Any
 
-from . import build, discover
-from ._startup import ROOT, stale
+from . import build, discover, links
+from ._startup import DATA, ROOT, stale
+
+WAIT = 120.0  # seconds to wait for another process rebuilding the same overlay (it takes about a second)
+
+
+class Busy(Exception):
+    """Another process is still rebuilding the overlay: no answer to give yet."""
 
 # Run with -S -E -s: none of the target's start-up code runs. Without `site`, a venv's prefix is not
 # set: find its pyvenv.cfg as site.venv() would and ask sysconfig for that prefix's folders.
+# Python 3.8 syntax: the target may be older than pep660-static's own Python. Before 3.10 there is no
+# sys.stdlib_module_names: the names are read from the target's standard library folders.
 INFO = """
 import importlib.machinery, json, os, sys, sysconfig
 exe = os.path.dirname(os.path.abspath(sys.executable))
 venv = [d for d in (exe, os.path.dirname(exe)) if os.path.isfile(os.path.join(d, "pyvenv.cfg"))]
 prefix = {"base": venv[0], "platbase": venv[0]} if venv else {}
 sitedirs = [sysconfig.get_path(k, vars=prefix) for k in ("purelib", "platlib")]
+stdlib = set(getattr(sys, "stdlib_module_names", ()))
+if not stdlib:
+    lib = sysconfig.get_path("stdlib")
+    for folder in (lib, sysconfig.get_path("platstdlib"), os.path.join(lib, "lib-dynload"),
+                   os.path.join(sys.base_prefix, "DLLs")):
+        for name in os.listdir(folder) if os.path.isdir(folder) else ():
+            top = name.split(".")[0]
+            if top.isidentifier() and top not in ("site-packages", "dist-packages", "__pycache__"):
+                stdlib.add(top)
 print(json.dumps({"sitedirs": list(dict.fromkeys(sitedirs)), "suffixes": importlib.machinery.all_suffixes(),
                   "prefix": venv[0] if venv else sys.prefix,
-                  "stdlib": sorted(set(sys.stdlib_module_names) | set(sys.builtin_module_names))}))
+                  "stdlib": sorted(stdlib | set(sys.builtin_module_names))}))
 """
 
 
@@ -82,6 +99,15 @@ def _info(python: str) -> dict[str, Any]:
     return info
 
 
+def _settled(home: str) -> bool:
+    """Wait until no process is rebuilding the overlay in `home` (an environment's own site-packages: its lock
+    is used only if there, nothing is written into it). False after WAIT seconds."""
+    if not os.path.isdir(os.path.join(home, DATA)):
+        return True
+    with links.lock(os.path.join(home, DATA, "lock"), WAIT) as free:
+        return free
+
+
 def folders(python: str) -> list[str]:
     """Refresh if needed; the folders to give tools, in search order (they go before site-packages). Only
     folders holding something: none when the environment has no editable install to add."""
@@ -92,11 +118,16 @@ def folders(python: str) -> list[str]:
             continue
         if os.path.isfile(os.path.join(sitedir, "00_pep660_static.pth")):
             home = sitedir  # installed the first way: its own start-up keeps that result fresh
-            if stale(sitedir):  # no Python start since the last change: start it once, as the first way expects
+            done = _settled(home)  # its start-up does not wait for a rebuild by another process: wait here
+            if done and stale(sitedir):  # no Python start since the last change: start it, as the first way expects
                 subprocess.run([python, "-c", ""], capture_output=True, check=False)
+                done = _settled(home)
         else:
             home = os.path.join(cache_root(), hashlib.sha256(sitedir.encode()).hexdigest()[:16])
-            build.refresh(sitedir, home=home, suffixes=tuple(info["suffixes"]), stdlib=frozenset(info["stdlib"]))
+            done = build.refresh(sitedir, home=home, suffixes=tuple(info["suffixes"]), stdlib=frozenset(info["stdlib"]),
+                                 wait=WAIT)  # fmt: skip
+        if not done:
+            raise Busy(f"another process is still rebuilding the overlay of {sitedir} after {WAIT:.0f} s")
         out += [p for view in ("before", "main") if os.path.isdir(p := os.path.join(home, ROOT, view)) and os.listdir(p)]
     return out
 

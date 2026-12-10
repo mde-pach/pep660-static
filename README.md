@@ -106,8 +106,10 @@ names another.
 `path` prints nothing when there is nothing to add: no editable install, no new name for ruff
 (ruff accepts `--config ""` and changes nothing). When no environment is found, or ruff's settings
 cannot be read, it also prints nothing and exits 0, with a note on stderr, so the tool runs as it
-would without pep660-static; `run` then runs the tool unchanged. It exits 1 only when `--python` or
-`--ruff` names something that does not work.
+would without pep660-static; `run` then runs the tool unchanged. When another process is building
+the same folders (two tools starting together), `path` and `run` wait for it. They exit 1 when
+`--python` or `--ruff` names something that does not work, or when that build has not ended after
+two minutes.
 
 ## Commands
 
@@ -125,7 +127,7 @@ python -m pep660_static clean      # remove generated files, before uninstalling
 |---|---|
 | Installers | pip, uv, `uv sync`, poetry, pdm, `setup.py develop` |
 | Build backends | setuptools, hatchling, pdm-backend, poetry-core, flit-core, uv_build, maturin, meson-python, scikit-build-core |
-| Python | 3.11 to 3.15 |
+| Python | 3.11 to 3.15; installed outside it, the project's environment can be 3.8 or newer |
 | Systems | Linux, macOS, Windows (type checkers run on Linux and macOS) |
 
 CI installs 74 real projects covering these installers and backends, and checks each one with the

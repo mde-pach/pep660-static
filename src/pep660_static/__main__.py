@@ -11,7 +11,9 @@ path prints what to add, made for "$(pep660-static path)" in scripts, hooks and 
                    accepts --config "" and changes nothing)
 Nothing is printed, exit 0, when no environment is found (or, with --for ruff, when ruff's
 settings cannot be read): the tool then runs as it would without pep660-static. A note says
-why on stderr. Exit 1 when --python or --ruff names something that does not work.
+why on stderr. Exit 1 when --python or --ruff names something that does not work, or when
+another process is still rebuilding the same overlay after two minutes (path and run wait
+for it: an answer read before it ends would be wrong).
 run does the same: with no environment found, the tool runs unchanged.
 """
 
@@ -34,6 +36,9 @@ def _outside(args: argparse.Namespace, tool: list[str]) -> int:
             lines = [config] if config else []
         else:
             lines = outside.folders(python)
+    except outside.Busy as e:
+        print(f"pep660-static: {e}", file=sys.stderr)
+        return 1
     except (outside.NoEnvironment, outside.NoRuffSettings) as e:
         named = args.python if isinstance(e, outside.NoEnvironment) else args.ruff
         print(f"pep660-static: {e}", file=sys.stderr)

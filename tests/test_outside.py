@@ -107,8 +107,69 @@ def test_hook_imports_checked_against_the_target(target: Path, tmp_path: Path, m
     finder = sp / "__editable___psix_0_1_0_finder.py"
     finder.write_text("import pytest\n" + finder.read_text())  # installed where the tests run, not in the target
     assert "pytest" in sys.modules
-    main = outside.folders(outside.find_python(str(target / ".venv")))[-1]
-    assert os.listdir(main) == []
+    assert outside.folders(outside.find_python(str(target / ".venv"))) == []  # the finder cannot be read: nothing
+
+
+def test_path_prints_nothing_when_nothing_is_added(tmp_path: Path) -> None:
+    venv(tmp_path / "proj/.venv")  # no editable install
+    out = cli("path", "--python", str(tmp_path / "proj/.venv"), PEP660_STATIC_CACHE=str(tmp_path / "cache"))
+    assert (out.returncode, out.stdout, out.stderr) == (0, "", "")
+
+
+def no_python(tmp_path: Path) -> dict[str, str]:
+    """A place with no environment: no VIRTUAL_ENV, no .venv above, no python on PATH."""
+    return {"VIRTUAL_ENV": "", "PATH": str(files(tmp_path / "empty-bin", {"x": ""}).parent / "empty-bin"),
+            "PEP660_STATIC_CACHE": str(tmp_path / "cache")}  # fmt: skip
+
+
+@pytest.mark.parametrize("args", [["path"], ["path", "--for", "ruff"]])
+def test_path_without_environment_prints_nothing(args: list[str], tmp_path: Path) -> None:
+    here = files(tmp_path / "work", {"a.py": ""})
+    out = cli(*args, cwd=here, **no_python(tmp_path))  # discovery finds nothing: the tool runs as without us
+    assert (out.returncode, out.stdout) == (0, "") and "no Python environment found" in out.stderr
+    out = cli(*args, cwd=here, **no_python(tmp_path) | {"VIRTUAL_ENV": str(tmp_path / "work")})  # no interpreter in it
+    assert (out.returncode, out.stdout) == (0, "") and "no Python interpreter" in out.stderr
+    broken = files(tmp_path / "broken/.venv", {"bin/python3": "", "Scripts/python.exe": ""}).parent  # not runnable
+    out = cli(*args, cwd=broken, **no_python(tmp_path))
+    assert (out.returncode, out.stdout) == (0, "") and "does not run" in out.stderr
+    for named in (str(tmp_path / "missing"), str(tmp_path / "work"), str(broken / ".venv")):  # named: an error
+        out = cli(*args, "--python", named, cwd=here, **no_python(tmp_path))
+        assert (out.returncode, out.stdout) == (1, ""), out.stderr
+
+
+def test_run_without_environment_runs_the_tool_unchanged(tmp_path: Path) -> None:
+    tool = [sys.executable, "-c", "import os, sys; print(os.environ.get('PYTHONPATH')); sys.exit(3)"]
+    out = cli("run", "--", *tool, cwd=tmp_path, **no_python(tmp_path))
+    assert (out.returncode, out.stdout.strip()) == (3, str(SRC)) and "no Python environment found" in out.stderr
+    out = cli("run", "--python", str(tmp_path / "missing"), "--", *tool, cwd=tmp_path, **no_python(tmp_path))
+    assert (out.returncode, out.stdout) == (1, "")  # named and missing: the tool does not run
+    out = cli("run", "--", str(tmp_path / "no-such-tool"), cwd=tmp_path, **no_python(tmp_path))
+    assert out.returncode == 127 and "cannot run" in out.stderr
+
+
+def test_find_ruff_prefers_the_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    python = str(venv_python(tmp_path / ".venv")) if venv(tmp_path / ".venv") else ""
+    own = os.path.join(os.path.dirname(python), "ruff.exe" if sys.platform == "win32" else "ruff")
+    elsewhere = files(tmp_path / "other", {"ruff": "", "ruff.exe": ""}) / ("ruff.exe" if sys.platform == "win32" else "ruff")
+    elsewhere.chmod(0o755)
+    monkeypatch.setenv("PATH", str(elsewhere.parent))
+    assert os.path.normcase(outside.find_ruff(python)) == os.path.normcase(str(elsewhere))  # none in the env: PATH
+    Path(own).write_text("")
+    assert outside.find_ruff(python) == own  # the env's: what `uv run ruff` runs
+
+
+def test_ruff_settings_unreadable(tmp_path: Path) -> None:
+    say = [sys.executable, "-c", "import sys; print(sys.argv[1:])"]  # runs, exits 0, prints no settings
+    fail = [sys.executable, "-c", "raise SystemExit(2)"]
+    for argv in (say, fail, [str(tmp_path / "no-ruff")]):
+        with pytest.raises(outside.NoRuffSettings):
+            outside.ruff_settings(argv)
+    target = venv(tmp_path / "proj/.venv").parent  # an environment, but no ruff anywhere
+    out = cli("path", "--for", "ruff", cwd=target.parent, **no_python(tmp_path) | {"VIRTUAL_ENV": str(target)})
+    assert (out.returncode, out.stdout) == (0, "") and "ruff" in out.stderr  # nothing that would replace the setting
+    out = cli("path", "--for", "ruff", "--ruff", str(tmp_path / "no-ruff"), cwd=target.parent, **no_python(tmp_path))
+    assert (out.returncode, out.stdout) == (1, "")  # named: an error
+    assert cli("path", "--ruff", "x").returncode == 2  # --ruff only with --for ruff
 
 
 def test_command_lines(target: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -221,6 +282,27 @@ def test_ruff_keeps_the_project_settings(ruff_project: Path) -> None:
     out = cli("path", "--for", "ruff", "--python", str(ruff_project / ".venv"), cwd=ruff_project,
               PATH=f"{TOOLS}{os.pathsep}{os.environ['PATH']}")  # fmt: skip
     assert out.stdout.strip() == config, out.stderr
+
+
+@tools
+def test_ruff_nothing_to_add_prints_nothing(ruff_project: Path) -> None:
+    pyproject = ruff_project / "pyproject.toml"
+    pyproject.write_text(pyproject.read_text() + '[tool.ruff.lint.isort]\nknown-first-party = ["mylib"]\n')
+    env_path = {"PATH": f"{TOOLS}{os.pathsep}{os.environ['PATH']}"}
+    out = cli("path", "--for", "ruff", "--python", str(ruff_project / ".venv"), cwd=ruff_project, **env_path)
+    assert (out.returncode, out.stdout, out.stderr) == (0, "", "")
+    by_hand = ruff([str(TOOLS / "ruff"), "check"], ruff_project)
+    (ruff_project / "app.py").write_text(SORTED)
+    assert ruff([str(TOOLS / "ruff"), "check", "--config", out.stdout], ruff_project) == by_hand == SORTED  # --config ""
+    python = outside.find_python(str(ruff_project / ".venv"))
+    assert outside.command([str(TOOLS / "ruff"), "check"], python)[0] == [str(TOOLS / "ruff"), "check"]
+
+
+@tools
+def test_ruff_read_is_the_named_one(ruff_project: Path) -> None:
+    out = cli("path", "--for", "ruff", "--python", str(ruff_project / ".venv"), "--ruff", str(TOOLS / "ruff"),
+              cwd=ruff_project, PATH=os.path.dirname(sys.executable))  # fmt: skip  # no ruff on PATH
+    assert (out.returncode, out.stdout.strip()) == (0, 'lint.isort.known-first-party = ["mylib"]'), out.stderr
 
 
 def test_ruff_format_and_other_tools_unchanged(ruff_project: Path) -> None:

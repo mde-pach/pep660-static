@@ -28,13 +28,17 @@ print(json.dumps({"sitedirs": list(dict.fromkeys(sitedirs)), "suffixes": importl
 """
 
 
+class NoEnvironment(Exception):
+    """No usable Python environment: none found, or the one named or found does not run."""
+
+
 def interpreter(path: str) -> str:
     """An interpreter, or the one inside a venv folder."""
     if os.path.isdir(path):
         for rel in ("bin/python3", "bin/python", "Scripts/python.exe"):
             if os.path.isfile(found := os.path.join(path, *rel.split("/"))):
                 return found
-        raise SystemExit(f"pep660-static: no Python interpreter in {path}")
+        raise NoEnvironment(f"no Python interpreter in {path}")
     return path
 
 
@@ -54,7 +58,7 @@ def find_python(explicit: str | None = None) -> str:
     names = ("python", "python3") if sys.platform == "win32" else ("python3", "python")  # python3: a stub on Windows
     if found := shutil.which(names[0]) or shutil.which(names[1]):
         return found
-    raise SystemExit("pep660-static: no Python environment found; pass --python")
+    raise NoEnvironment("no Python environment found; pass --python")
 
 
 def cache_root() -> str:
@@ -71,12 +75,16 @@ def cache_root() -> str:
 
 def _info(python: str) -> dict[str, Any]:
     cmd = [python, "-S", "-E", "-s", "-c", INFO]
-    info: dict[str, Any] = json.loads(subprocess.run(cmd, capture_output=True, text=True, check=True).stdout)
+    try:
+        info: dict[str, Any] = json.loads(subprocess.run(cmd, capture_output=True, text=True, check=True).stdout)
+    except (OSError, ValueError, subprocess.CalledProcessError) as e:
+        raise NoEnvironment(f"{python} does not run: {e}") from None
     return info
 
 
 def folders(python: str) -> list[str]:
-    """Refresh if needed; the folders to give tools, in search order (they go before site-packages)."""
+    """Refresh if needed; the folders to give tools, in search order (they go before site-packages). Only
+    folders holding something: none when the environment has no editable install to add."""
     info = _info(python)
     out = []
     for sitedir in info["sitedirs"]:
@@ -89,7 +97,7 @@ def folders(python: str) -> list[str]:
         else:
             home = os.path.join(cache_root(), hashlib.sha256(sitedir.encode()).hexdigest()[:16])
             build.refresh(sitedir, home=home, suffixes=tuple(info["suffixes"]), stdlib=frozenset(info["stdlib"]))
-        out += [p for view in ("before", "main") if os.path.isdir(p := os.path.join(home, ROOT, view))]
+        out += [p for view in ("before", "main") if os.path.isdir(p := os.path.join(home, ROOT, view)) and os.listdir(p)]
     return out
 
 
@@ -106,10 +114,10 @@ def _leaves(tree: discover.Tree) -> list[str]:
     return [tree] if isinstance(tree, str) else []
 
 
-def own_names(python: str, root: str) -> set[str]:
+def own_names(python: str, root: str, info: dict[str, Any] | None = None) -> set[str]:
     """Top-level import names that editable installs serve from inside the folder `root`: the project's own
     code. Editable installs of code elsewhere (a dependency being worked on) are someone else's."""
-    info, root = _info(python), os.path.realpath(root)
+    info, root = info or _info(python), os.path.realpath(root)
     suffixes, names, prefix = tuple(info["suffixes"]), set(), os.path.realpath(info["prefix"])
 
     def own(path: str) -> bool:  # in the project, not in its environment (a .venv folder inside it)
@@ -134,30 +142,46 @@ def own_names(python: str, root: str) -> set[str]:
 KNOWN = re.compile(r"^\t(.+?) => Known\((\w+)\),?$")
 
 
+def find_ruff(python: str) -> str:
+    """The ruff of the target environment (the one `uv run ruff` runs), else the first on PATH."""
+    own = os.path.join(os.path.dirname(python), "ruff.exe" if sys.platform == "win32" else "ruff")
+    return own if os.path.isfile(own) else shutil.which("ruff") or "ruff"
+
+
+class NoRuffSettings(Exception):
+    """ruff did not run, failed, or printed settings without the lines read here."""
+
+
 def ruff_settings(argv: list[str]) -> tuple[str, list[str], list[str]]:
     """What ruff resolves for this command line: its project root (the folder of its configuration file, else
     the working folder), the project's first-party patterns, and every pattern given a section."""
-    root, first, known = os.getcwd(), list[str](), list[str]()
+    root, first, known, seen = os.getcwd(), list[str](), list[str](), False
     try:
-        out = subprocess.run([*argv, "--show-settings"], capture_output=True, text=True).stdout
-    except OSError:  # ruff not found: its defaults
-        return root, first, known
-    for line in out.splitlines():
+        done = subprocess.run([*argv, "--show-settings"], capture_output=True, text=True, check=False)
+    except OSError as e:
+        raise NoRuffSettings(f"{argv[0]} does not run: {e}") from None
+    for line in done.stdout.splitlines():
         if line.startswith("Settings path: "):
             root = os.path.dirname(json.loads(line.removeprefix("Settings path: ")))
+        elif line.startswith("linter.isort.known_modules = "):
+            seen = True
         elif m := KNOWN.match(line):
             known.append(m.group(1))
             if m.group(2) == "FirstParty":
                 first.append(m.group(1))
+    if done.returncode or not seen:
+        raise NoRuffSettings(f"{argv[0]} --show-settings did not give its isort settings (exit {done.returncode})")
     return root, first, known
 
 
-def ruff_config(argv: list[str], python: str) -> str:
+def ruff_config(argv: list[str], python: str) -> str | None:
     """ruff never reads the environment: its setting that makes the project's editable packages first-party,
-    added to the project's own (names the project already gives a section keep it)."""
+    added to the project's own (names the project already gives a section keep it). None when there is no
+    name to add: the project's setting stays as it is."""
+    info = _info(python)  # the environment first: a broken one is told apart from a ruff that fails
     root, first, known = ruff_settings(argv)
-    ours = sorted(n for n in own_names(python, root) if not any(fnmatch.fnmatchcase(n, k) for k in known))
-    return f"lint.isort.known-first-party = {json.dumps(first + ours)}"
+    ours = sorted(n for n in own_names(python, root, info) if not any(fnmatch.fnmatchcase(n, k) for k in known))
+    return f"lint.isort.known-first-party = {json.dumps(first + ours)}" if ours else None
 
 
 def command(argv: list[str], python: str) -> tuple[list[str], dict[str, str]]:
@@ -165,9 +189,11 @@ def command(argv: list[str], python: str) -> tuple[list[str], dict[str, str]]:
     env = dict(os.environ)
     tool = os.path.basename(argv[0]).lower().removesuffix(".exe")
     if tool == "ruff":  # ruff check: given the answer, as it never reads the environment
-        if argv[1:2] != ["check"]:
-            return argv, env
-        return [*argv[:2], "--config", ruff_config(argv, python), *argv[2:]], env
+        try:
+            config = ruff_config(argv, python) if argv[1:2] == ["check"] else None
+        except NoRuffSettings:  # ruff itself fails on this command line: let it say why
+            config = None
+        return (argv if config is None else [*argv[:2], "--config", config, *argv[2:]]), env
     dirs = folders(python)
     if tool == "ty":  # ty check --extra-search-path F ... --python P
         extra = [a for d in dirs for a in ("--extra-search-path", d)]
@@ -184,6 +210,11 @@ def command(argv: list[str], python: str) -> tuple[list[str], dict[str, str]]:
     return argv, env
 
 
-def run(argv: list[str], python: str) -> int:
-    cmd, env = command(argv, python)
-    return subprocess.run(cmd, env=env).returncode
+def run(argv: list[str], python: str | None) -> int:
+    """Run the tool with the folders added; as it is when there is no environment (python None)."""
+    cmd, env = command(argv, python) if python else (argv, dict(os.environ))
+    try:
+        return subprocess.run(cmd, env=env, check=False).returncode
+    except OSError as e:
+        print(f"pep660-static: cannot run {argv[0]}: {e}", file=sys.stderr)
+        return 127

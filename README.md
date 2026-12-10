@@ -84,7 +84,7 @@ pep660-static run -- ruff check
 
 It finds the project's environment like type checkers do (`--python`, `VIRTUAL_ENV`, `.venv`, then
 `python` on `PATH`) and writes nothing into the project or its environment. `pep660-static path`
-prints the folders to give any other tool.
+prints the folders to give any other tool, one per line.
 
 ## ruff
 
@@ -97,6 +97,17 @@ stays third-party. To pass that setting yourself:
 ```sh
 ruff check --config "$(pep660-static path --for ruff)"
 ```
+
+It reads the settings of the environment's ruff, else the first on `PATH`; `--ruff <executable>`
+names another.
+
+## In scripts, hooks and CI
+
+`path` prints nothing when there is nothing to add: no editable install, no new name for ruff
+(ruff accepts `--config ""` and changes nothing). When no environment is found, or ruff's settings
+cannot be read, it also prints nothing and exits 0, with a note on stderr, so the tool runs as it
+would without pep660-static; `run` then runs the tool unchanged. It exits 1 only when `--python` or
+`--ruff` names something that does not work.
 
 ## Commands
 

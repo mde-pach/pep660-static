@@ -1,5 +1,6 @@
 """Section 4: the requirements not already covered by every case (support.check covers 1, 2 and 3)."""
 
+import json
 import os
 import subprocess
 import sys
@@ -7,7 +8,7 @@ import textwrap
 from pathlib import Path
 
 import pytest
-from support import SRC, env, files, overlay, probe, setuptools
+from support import SRC, env, files, overlay, probe, setuptools, tool_find, ty_paths
 
 from pep660_static import _startup, build, links
 from pep660_static.__main__ import main
@@ -63,6 +64,50 @@ def test_package_removed_but_startup_files_left(tmp_path: Path) -> None:
     (sp / "00_pep660_static.pth").unlink()  # pip removed the package; the generated 01 file stays
     run = subprocess.run([sys.executable, "-B", "-I", "-S", "-c", script, str(sp)], capture_output=True, text=True, env=env())
     assert run.stderr == "" and str(sp / "_pep660_static/main") not in run.stdout.splitlines()  # not importable by Python
+    repo = str(tmp_path / "repo")  # the real folder shown to ty: taken back from Python too
+    assert repo not in run.stdout.splitlines() and repo + os.sep not in run.stdout.splitlines()
+
+
+REAL = """
+import importlib, json, site, sys
+sys.path.insert(0, sys.argv[2])
+site.addsitedir(sys.argv[1])
+def where(name):
+    try:
+        return importlib.import_module(name).__file__
+    except ImportError:
+        return None
+out = {"before": where("helper")}
+sys.path.insert(0, sys.argv[3])  # as pytest adds its rootdir, after Python already searched every entry
+importlib.invalidate_caches()
+out["after"] = where("helper")
+print(json.dumps(out))
+"""
+
+
+def test_real_folder_stays_importable_where_python_has_it_for_its_own_reasons(tmp_path: Path) -> None:
+    """Only the start-up's own spelling of the folder is hidden: a script's folder, PYTHONPATH or a folder
+    added at run time keep working, before and after the start-up."""
+    sp = installed(tmp_path)
+    repo = tmp_path / "repo"
+    files(repo, {"helper.py": ""})
+    probe(sp, [])  # rebuild: helper.py is a new name in the package's folder
+    assert overlay(sp)["psix"] == "real"
+    cmd = [sys.executable, "-B", "-S", "-c", REAL, str(sp), str(SRC), str(repo)]
+    run = subprocess.run([*cmd[:2], "-I", *cmd[2:]], capture_output=True, text=True, env=env(), check=True)
+    assert json.loads(run.stdout) == {"before": None, "after": str(repo / "helper.py")}
+    run = subprocess.run(cmd, capture_output=True, text=True, env=env(PYTHONPATH=str(repo)), check=True)
+    assert json.loads(run.stdout) == {"before": str(repo / "helper.py"), "after": str(repo / "helper.py")}
+
+
+def test_neighbour_added_later_brings_the_link_back(tmp_path: Path) -> None:
+    """The folder is watched: a new entry with the name of a standard module makes it unfit, at the next start."""
+    sp = installed(tmp_path)
+    assert overlay(sp) == {"psix": "real"}
+    files(tmp_path / "repo", {"json.py": ""})
+    assert _startup.stale(str(sp))
+    probe(sp, [])
+    assert overlay(sp) == {"psix": "link"}
 
 
 # ---- 5: start-up is cheap ------------------------------------------------------------------------
@@ -105,7 +150,7 @@ def test_file_added_in_linked_package_shows_without_rebuild(tmp_path: Path) -> N
     old = generation(sp)
     files(tmp_path / "repo", {"psix/added.py": ""})
     assert not _startup.stale(str(sp)) and generation(sp) == old
-    assert (sp / "_pep660_static/main/psix/added.py").exists()
+    assert tool_find(ty_paths(sp), "psix.added") is not None
 
 
 def test_installer_inside_python_is_seen_at_exit(tmp_path: Path) -> None:
@@ -239,7 +284,7 @@ def test_command_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Non
     assert main(["status", "--site", str(sp)]) == 0
     assert "state: fresh" in capsys.readouterr().out
     assert main(["refresh", "--site", str(sp)]) == 0
-    assert "main: psix" in capsys.readouterr().out
+    assert f"folder: {tmp_path / 'repo'}" in capsys.readouterr().out
     assert main(["clean", "--site", str(sp)]) == 0
     generated = {"01_pep660_static.pth", "_pep660_static", "_pep660_static.d"}
     assert not generated & set(os.listdir(sp))

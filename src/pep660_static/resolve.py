@@ -3,14 +3,20 @@
 The same search without finders and without `pkgutil.extend_path` is what static tools do. A name
 goes into the overlay only where the two disagree, laid out like a normal install: a folder link when
 the package comes from one folder, otherwise a real folder of links.
+
+A link gives tools a second path to the same files, so an editor working inside the project sees each file
+twice (its own, and the one under site-packages). When the package's folder sits under its own name in a
+folder that adds no name found anywhere else, tools get that folder as it is instead: the package at its
+real path. Its other entries (docs/, scripts/) become visible to tools too, but only when none can take a
+name from anywhere else (see _real_folders).
 """
 
 import os
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TypeGuard
 
-from .discover import Finder, Scan, Tree, module_name
+from .discover import PROJECT_FILES, Finder, Scan, Tree, module_name
 
 Search = Sequence[Tree | Finder]  # path entries: folders, virtual folders, setuptools namespace placeholders
 
@@ -26,6 +32,7 @@ class Mod:
 class Overlay:
     main: dict[str, Tree]  # after site-packages: for every tool
     before: dict[str, Tree]  # before site-packages: for tools that run Python, where site-packages must lose
+    folders: list[str] = field(default_factory=list)  # real folders given as they are, after main
 
 
 _names: dict[str, frozenset[str]] = {}  # folder listings of the current plan()
@@ -195,8 +202,9 @@ class View:
         for m in children + sorted(self.extra_children(name) - set(children)):
             if (mod_ := self.find(f"{name}.{m}", dirs)) is not None:
                 out[mod_.key] = self.node(f"{name}.{m}", mod_)
-        if len(dirs) == 1 and isinstance(only, str) and out == self.listing(only):
-            return only  # nothing added after all: one folder link
+        if len(dirs) == 1 and isinstance(only, str):
+            if out == {k: v for k, v in self.listing(only).items() if k != "__pycache__"}:
+                return only  # nothing added after all (bytecode aside): one folder link
         return out
 
     def stub(self, node: Tree, base: Tree) -> dict[str, Tree]:
@@ -216,12 +224,65 @@ class View:
         return out
 
 
+def _names_in(folder: str, suffixes: tuple[str, ...]) -> set[str]:
+    try:
+        entries = os.listdir(folder)
+    except OSError:
+        return set()
+    return {m for n in entries if (m := module_name(n, os.path.join(folder, n), suffixes))}
+
+
+def _home(node: Tree, key: str, sitedir: str) -> str | None:
+    """The folder holding `node` under the name `key` (exact case), when that folder can be given to tools."""
+    if not isinstance(node, str):
+        return None
+    folder, base = os.path.split(node)
+    if base != key or not folder or os.path.dirname(folder) == folder or not _has(folder, base):
+        return None  # renamed (lib/ imported as mypkg), or a file system root
+    if any(os.path.exists(os.path.join(node, f)) for f in PROJECT_FILES):
+        return None  # the package is its project's root: the folder above holds other projects, not its own files
+    try:
+        if os.path.commonpath([os.path.abspath(folder), sitedir]) == sitedir:
+            return None  # in the environment itself
+    except ValueError:  # another drive
+        pass
+    return folder
+
+
+def _regular(folder: str, suffixes: tuple[str, ...]) -> bool:
+    """A package with an __init__ (for Python or for tools): it wins over every folder of that name without one."""
+    return any(os.path.isfile(os.path.join(folder, "__init__" + s)) for s in (".pyi", *suffixes))
+
+
+def _real_folders(scan: Scan, overlay: Overlay, homes: dict[str, str]) -> None:
+    """Move the names of `homes` (overlay key -> folder) out of the links, to their folder given as it is, where
+    that folder's other entries can take no name from anyone: none is found elsewhere (the standard library,
+    site-packages, a .pth folder, another editable install), and none is a package with an __init__, which would
+    win over a folder of that name without one in the project a tool is opened in (its own tests/)."""
+    taken = set(scan.stdlib) | scan.names | _names_in(scan.sitedir, scan.suffixes)
+    for folder in scan.folders:
+        taken |= _names_in(folder, scan.suffixes)
+    by_folder: dict[str, list[str]] = {}
+    for key, folder in sorted(homes.items()):
+        by_folder.setdefault(folder, []).append(key)
+        scan.watched.add(folder)  # a name added there later may change the choice
+    for folder, keys in by_folder.items():
+        mine = {module_name(k, overlay.main[k], scan.suffixes) for k in keys}
+        others = _names_in(folder, scan.suffixes) - mine
+        if others & taken or any(_regular(os.path.join(folder, n), scan.suffixes) for n in others):
+            continue  # keep the links
+        for key in keys:
+            del overlay.main[key]
+        overlay.folders.append(folder)
+
+
 def plan(scan: Scan) -> Overlay:
     _names.clear()  # folders may have changed since the last plan
     python, tools = View(scan, True), View(scan, False)
     tool_search: Search = [scan.sitedir, *scan.folders]
     python_search: Search = [*tool_search, *(f for f in scan.finders if f.namespaces)]
     overlay = Overlay({}, {})
+    homes: dict[str, str] = {}
     for name in sorted(scan.names):
         mod = python.find(name, python_search)
         if mod is None:
@@ -233,9 +294,12 @@ def plan(scan: Scan) -> Overlay:
         in_site = tools.find(name, [scan.sitedir])
         if in_site is None or in_site.file is None:
             overlay.main[mod.key] = node  # tools reach the overlay before anything but site-packages
+            if seen is None and (home := _home(node, mod.key, scan.sitedir)):
+                homes[mod.key] = home  # tools see nothing of that name: its own folder can show it
         else:  # site-packages holds a regular package or module that tools would take first
             overlay.before[mod.key] = node
             if not any(_child(e, name + "-stubs") for e in tool_search):
                 stub = python.stub(node, tools.node(name, in_site))
                 overlay.main[name + "-stubs"] = {"py.typed": b"partial\n", **stub}
+    _real_folders(scan, overlay, homes)
     return overlay

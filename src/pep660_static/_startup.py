@@ -17,6 +17,10 @@ STATE = os.path.join(DATA, "state")
 
 _seen: list[str] = []  # site-packages folders already handled in this process
 _roots: list[str] = []  # overlay roots hidden from Python
+# real folders given to tools as they are, spelled with a final separator: Python keeps one finder per sys.path
+# string, so this spelling is hidden while the same folder stays importable wherever it is on sys.path for
+# its own reasons (a script's folder, PYTHONPATH, pytest's rootdir), even when added later
+_shown: set[str] = set()
 
 
 def mtime(path: str) -> int:
@@ -54,6 +58,8 @@ _HIDDEN = _Hidden()
 
 
 def _hook(path: str) -> _Hidden:
+    if path in _shown:
+        return _HIDDEN
     for root in _roots:
         if path == root or path.startswith(root + os.sep):
             return _HIDDEN
@@ -92,6 +98,17 @@ def _expose(sitedir: str) -> None:
     sys.path[:] = path[:at] + views + path[at + 1 :]
     for view in (main, before):
         sys.path_importer_cache[view] = _HIDDEN
+    try:
+        with open(os.path.join(root, "folders"), encoding="utf-8") as f:
+            folders = f.read().splitlines()
+    except OSError:
+        folders = []
+    for folder in folders:  # wherever they are, they change no other name (see resolve)
+        shown = folder.rstrip(os.sep) + os.sep
+        _shown.add(shown)
+        sys.path_importer_cache[shown] = _HIDDEN
+        if shown not in sys.path:
+            sys.path.append(shown)
 
 
 def _at_exit() -> None:

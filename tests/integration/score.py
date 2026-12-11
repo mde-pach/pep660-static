@@ -11,6 +11,9 @@ What a tool should answer comes from what Python does (imports run with `-I`, as
     not importable by Python            from an app: unresolved (accepting it is wrong)  third-party
                                         in the project: as with the editable install
                                         alone, or rejected (tools add the project folder)
+                                        beside the package in its folder (`neighbours`),
+                                        with pep660-static: either (the folder is shown
+                                        as it is, so the package has its real path)
 
     * either, when a regular install also provides that name.
 
@@ -67,7 +70,7 @@ def where(row: Json, fx: Fixture, i: int) -> str:
     return "path" if row["frontend"] == "none" else "editable"
 
 
-def expected(row: Json, fx: Fixture, vantage: str, tool: str, i: int, alone: str | None) -> set[str] | None:
+def expected(row: Json, fx: Fixture, vantage: str, tool: str, i: int, alone: str | None, col: str) -> set[str] | None:
     """Accepted answers; None: not judged."""
     top, w = fx.modules[i].name, where(row, fx, i)
     if tool == "ruff":  # the ruff probe imports the bare top-level name: judge it by that name
@@ -89,6 +92,8 @@ def expected(row: Json, fx: Fixture, vantage: str, tool: str, i: int, alone: str
         if w in ("path", "stub_only"):
             return {"ok", "third_party"}
         return None if alone is None else {alone, "ok"}  # the project's own code, even if Python cannot import it
+    if fx.modules[i].target() in fx.neighbours and col != "editable":
+        return {"ok", "silent", *NOT_OK}  # resolved (checked, or a bare import), or not
     if w == "local":
         return {"ok"} if vantage == "consumer" else None
     if w in ("editable", "stub_only"):
@@ -117,7 +122,7 @@ def judge(row: Json, fx: Fixture, vantage: str, col: str, status: Json, alone: J
         for i in range(len(vals)):
             got = answer(fx, tool, vals, i)
             base = alone.get(tool, [None] * len(vals))[i] if alone else None
-            want = expected(row, fx, vantage, tool, i, base)
+            want = expected(row, fx, vantage, tool, i, base, col)
             if want is None:
                 continue
             nvals = (normal or {}).get(tool) or []

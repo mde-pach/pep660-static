@@ -81,6 +81,12 @@ def main(argv: list[str] | None = None) -> int:
         folder = os.path.join(site, ROOT, view)
         if os.path.isdir(folder):
             print(f"{view}: {', '.join(sorted(os.listdir(folder))) or '(empty)'}")
+    try:
+        with open(os.path.join(site, ROOT, build.FOLDERS), encoding="utf-8") as f:
+            for folder in f.read().splitlines():
+                print(f"folder: {folder}")
+    except OSError:
+        pass
     problems = discover.scan(site).problems
     for problem in problems:
         print(f"problem: {problem}")

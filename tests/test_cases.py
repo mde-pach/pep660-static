@@ -3,9 +3,24 @@ tools must never see. Each case checks (support.check) that Python's imports do 
 tool views, in both ways of use, resolve each name exactly as Python does."""
 
 import os
+import subprocess
+import sys
 from pathlib import Path
 
-from support import check, dist, editables, files, overlay, probe, setuptools, skbuild
+import pytest
+from support import (
+    check,
+    dist,
+    editables,
+    env,
+    files,
+    overlay,
+    probe,
+    setuptools,
+    skbuild,
+    tool_find,
+    ty_paths,
+)
 
 EXTEND = "from pkgutil import extend_path\n__path__ = extend_path(__path__, __name__)\n"
 
@@ -209,7 +224,7 @@ def test_spaces_and_non_ascii(tmp_path: Path) -> None:
     repo = files(tmp_path / "my repo/projét", {"src/café/__init__.py": "", "src/café/thé.py": ""})
     sp = site(tmp_path)
     setuptools(sp, "cafe", {"café": f"{repo}/src/café"})
-    assert check(tmp_path, ["café", "café.thé"]) == {"café": "link"}
+    assert check(tmp_path, ["café", "café.thé"]) == {"café": "real"}
 
 
 def test_project_reached_through_symlink(tmp_path: Path) -> None:
@@ -217,7 +232,7 @@ def test_project_reached_through_symlink(tmp_path: Path) -> None:
     (tmp_path / "linked").symlink_to(real, target_is_directory=True)
     sp = site(tmp_path)
     setuptools(sp, "psym", {"psym": f"{tmp_path}/linked/psym"})
-    assert check(tmp_path, ["psym", "psym.m"]) == {"psym": "link"}
+    assert check(tmp_path, ["psym", "psym.m"]) == {"psym": "real"}
 
 
 def test_package_dir_renames_and_py_modules(tmp_path: Path) -> None:
@@ -238,7 +253,14 @@ def test_package_dir_renames_and_py_modules(tmp_path: Path) -> None:
     setuptools(sp, "roots", {"pone": f"{roots}/lib/pone", "ptwo": f"{roots}/test/lib/ptwo"})
     names = ["pflat", "tests", "pthree", "pfoo", "pfoo.m", "testbed", "testbed.core", "org.my.x", "org.my.x.y",
              "root_mod", "lib_mod", "pone", "ptwo"]  # fmt: skip
-    check(tmp_path, names)
+    shown = check(tmp_path, names)
+    # under their own names: their folders as they are; renamed, or the project's root itself: links
+    # under their own names: their folders as they are; renamed, the project's root itself, or beside a package
+    # with an __init__ (big/sub/flat/tests): links
+    assert {k: shown[k] for k in ("pflat", "pone", "ptwo", "root_mod.py", "pthree", "pfoo", "testbed")} == {
+        "pflat": "link", "pone": "real", "ptwo": "real", "root_mod.py": "real",
+        "pthree": "link", "pfoo": "link", "testbed": "link"}  # fmt: skip
+    assert "tests" not in shown
 
 
 def test_uv_workspace_members(tmp_path: Path) -> None:
@@ -255,7 +277,7 @@ def test_pip_install_e_git_checkout(tmp_path: Path) -> None:
     sp = site(tmp_path)
     repo = files(tmp_path / "src/pgit", {"pgit/__init__.py": ""})  # <venv>/src/<name>
     setuptools(sp, "pgit", {"pgit": f"{repo}/pgit"})
-    assert check(tmp_path, ["pgit"]) == {"pgit": "link"}
+    assert check(tmp_path, ["pgit"]) == {"pgit": "real"}
 
 
 # ---- 6.5 what tools must never see ---------------------------------------------------------------
@@ -270,6 +292,59 @@ def test_flat_layout_exposes_only_the_package(tmp_path: Path) -> None:
     (sp / "app.pth").write_text(f"{app}\n")
     names = ["psib", "tests", "tests.helpers", "tests.test_app", "scripts", "loose"]
     assert check(tmp_path, names) == {"psib": "link"}
+
+
+def test_flat_layout_shows_its_real_folder(tmp_path: Path) -> None:
+    """The package's folder holds it under its own name: tools get that folder as it is, so an editor inside the
+    project sees each file once, at its real path. The folder's other entries come with it, for tools only; a
+    project's own folder of the same name keeps its modules (folders without __init__ merge)."""
+    repo = files(tmp_path / "repo", {"setup.py": "", "psib/__init__.py": "", "psib/m.py": "", "tests/test_m.py": "",
+                                     "docs/conf.py": "", "psib.egg-info/PKG-INFO": "Name: psib\nVersion: 9.9\n",
+                                     "psib/__pycache__/m.cpython-312.pyc": "",  # Python already ran it
+                                     "psib/data/x.py": ""})  # a namespace subfolder, listed by setuptools  # fmt: skip
+    app = files(tmp_path / "app", {"tests/helpers.py": ""})  # where a tool is opened: first in its search
+    sp = site(tmp_path)
+    setuptools(sp, "psib", {"psib": f"{repo}/psib"}, {"psib.data": [f"{repo}/psib/data"]})
+    shown = check(tmp_path, ["psib", "psib.m", "psib.data.x"])
+    assert shown["psib"] == "real" and shown["tests"] == shown["docs"] == "real"
+    for view in (probe(sp, []).path, ty_paths(sp)):
+        found = tool_find(view, "psib.m")
+        assert found is not None and found[0] == str(repo / "psib" / "m.py")  # the real path, no link in between
+        assert tool_find(view, "tests.test_m") is not None  # agreed: tools see the neighbours
+        found = tool_find([str(app), *view], "tests.helpers")
+        assert found is not None and found[0] == str(app / "tests" / "helpers.py")  # the app's own, still
+    python = probe(sp, ["tests", "docs", "setup"])
+    assert python.mods == {"tests": None, "docs": None, "setup": None}  # Python still cannot import them
+    script = "import site, sys; site.addsitedir(sys.argv[1]); import importlib.metadata as m; print(m.version('psib'))"
+    cmd = [sys.executable, "-B", "-I", "-S", "-c", script, str(sp)]
+    run = subprocess.run(cmd, capture_output=True, text=True, env=env(), check=True)
+    assert run.stdout.strip() == "0.1.0"  # the installed metadata, ahead of the project's own .egg-info
+
+
+def test_neighbour_package_keeps_the_link(tmp_path: Path) -> None:
+    """A neighbour with an __init__ would win over the project's own folder of that name without one (its tests/):
+    a tool opened there would resolve tests.helpers into the library and report it missing. The link stays."""
+    repo = files(tmp_path / "repo", {"psib/__init__.py": "", "tests/__init__.py": "", "tests/test_m.py": ""})
+    app = files(tmp_path / "app", {"tests/helpers.py": ""})
+    sp = site(tmp_path)
+    setuptools(sp, "psib", {"psib": f"{repo}/psib"})
+    assert check(tmp_path, ["psib"]) == {"psib": "link"}
+    for view in (probe(sp, []).path, ty_paths(sp)):
+        found = tool_find([str(app), *view], "tests.helpers")
+        assert found is not None and found[0] == str(app / "tests" / "helpers.py")
+
+
+@pytest.mark.parametrize("neighbour", ["json.py", "venv/", "installed/", "other/__init__.py", "tests/__init__.pyi"])
+def test_real_folder_only_when_it_adds_no_name_found_elsewhere(tmp_path: Path, neighbour: str) -> None:
+    """A neighbour with the name of a standard module, of something in site-packages or of another editable
+    install would change what that name resolves to for some tool: the package keeps its link."""
+    repo = files(tmp_path / "repo", {"psib/__init__.py": "", neighbour: ""})
+    other = files(tmp_path / "elsewhere", {"other/__init__.py": ""})
+    sp = files(tmp_path / "sp", {"installed/__init__.py": ""})
+    setuptools(sp, "psib", {"psib": f"{repo}/psib"})
+    setuptools(sp, "other", {"other": f"{other}/other"})
+    shown = check(tmp_path, ["psib", "other", "installed"])
+    assert shown["psib"] == "link" and shown["other"] == "real"
 
 
 def test_exact_child_key_under_a_regular_subpackage(tmp_path: Path) -> None:
@@ -302,4 +377,4 @@ def test_names_match_with_their_case(tmp_path: Path) -> None:
     sp = site(tmp_path)
     files(sp, {"Pcase/__init__.py": ""})
     setuptools(sp, "pcase", {"pcase": f"{repo}/pcase"})
-    assert check(tmp_path, ["pcase", "Pcase"]) == {"pcase": "link"}
+    assert check(tmp_path, ["pcase", "Pcase"]) == {"pcase": "real"}

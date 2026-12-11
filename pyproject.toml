@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pep660-static"
-version = "0.2.0"
+version = "0.3.0"
 description = "Make editable installs visible to static type checkers without changing what Python imports."
 requires-python = ">=3.11"
 readme = "README.md"

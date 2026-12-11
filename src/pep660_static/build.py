@@ -1,5 +1,5 @@
 """Rebuild the overlay of one site-packages folder: under a lock, in a new generation folder,
-switched in one step, then the .pth line for ty and the freshness state."""
+switched in one step, then the .pth lines for ty and the freshness state."""
 
 import os
 import time
@@ -9,6 +9,25 @@ from ._startup import DATA, ROOT, STATE, mtime, stale
 from .discover import Tree
 
 PTH = "01_pep660_static.pth"
+FOLDERS = "folders"  # in a generation: the real folders given to tools as they are, one per line
+
+
+def pth(main: str, folders: list[str], guard: str) -> str:
+    """01_pep660_static.pth: folder lines for ty, which reads them without running anything. Python reads them
+    too: the import line after them takes back each real folder that was not already on sys.path (the start-up
+    adds it in a spelling Python is kept away from), then drops duplicates, and the overlay itself if
+    pep660-static was removed (nothing would hide it from Python any more)."""
+    lines = [main]
+    fix = ["sys.path[:] = list(dict.fromkeys(sys.path))"]
+    if folders:
+        had = ", ".join(f"{f!r} in sys.path" for f in folders)
+        lines.append(f"import site, sys; site._pep660_static_had = [{had}]")
+        lines += folders
+        fix = [f"h = getattr(site, '_pep660_static_had', None) or {[False] * len(folders)!r}"]
+        fix += [f"h[{i}] or {f!r} not in sys.path or sys.path.remove({f!r})" for i, f in enumerate(folders)]
+        fix += ["sys.path[:] = list(dict.fromkeys(sys.path))"]
+    fix.append(f"os.path.exists({guard!r}) or {main!r} not in sys.path or sys.path.remove({main!r})")
+    return "\n".join([*lines, "import os, site, sys; " + "; ".join(fix)]) + "\n"
 
 
 def _write(tree: Tree, dest: str, watched: set[str]) -> None:
@@ -44,19 +63,15 @@ def refresh(sitedir: str, force: bool = False, home: str | None = None,
         generation = os.path.join(data, f"gen-{time.time_ns()}-{os.getpid()}")
         os.mkdir(generation)
         _write(overlay.main, os.path.join(generation, "main"), scan.watched)
+        links.write(os.path.join(generation, FOLDERS), "".join(f + "\n" for f in overlay.folders))
         if overlay.before:
             _write(overlay.before, os.path.join(generation, "before"), scan.watched)
         root = os.path.join(home, ROOT)
         links.switch(generation, root)
         main = os.path.join(root, "main")
         guard = os.path.join(sitedir, "00_pep660_static.pth")
-        if home == sitedir:  # the folder line for ty, once the folder exists; then drop duplicates, and
-            # the overlay itself if pep660-static was removed (nothing would hide it from Python any more)
-            links.write(
-                os.path.join(sitedir, PTH),
-                f"{main}\nimport os, sys; sys.path[:] = list(dict.fromkeys(sys.path)); "
-                f"os.path.exists({guard!r}) or {main!r} not in sys.path or sys.path.remove({main!r})\n",
-            )
+        if home == sitedir:  # once the folders exist
+            links.write(os.path.join(sitedir, PTH), pth(main, overlay.folders, guard))
         for name in os.listdir(data):
             if name.startswith("gen-") and os.path.join(data, name) != generation:
                 links.remove(os.path.join(data, name))

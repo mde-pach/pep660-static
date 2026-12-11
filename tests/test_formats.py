@@ -53,7 +53,7 @@ def test_editables(tmp_path: Path) -> None:
     sp = tmp_path / "sp"
     sp.mkdir()
     editables(sp, "peight", {"peight": f"{repo}/src/peight/__init__.py", "solo": f"{repo}/src/solo.py"})
-    assert check(tmp_path, ["peight", "peight.core", "solo"]) == {"peight": "link", "solo.py": "link"}
+    assert check(tmp_path, ["peight", "peight.core", "solo"]) == {"peight": "real", "solo.py": "real"}
 
 
 def test_editables_without_its_runtime_shows_nothing(tmp_path: Path) -> None:
@@ -161,7 +161,7 @@ def test_redirect_comments_win(tmp_path: Path) -> None:
     sp.mkdir()
     setuptools(sp, "predir", {"predir": f"{repo}/real/predir"})
     (sp / "zz_redirect.pth").write_text(f"# import redirect predir -> {repo}/real/predir\n")
-    assert check(tmp_path, ["predir", "predir.m"]) == {"predir": "link"}
+    assert check(tmp_path, ["predir", "predir.m"]) == {"predir": "real"}
     # relative to site-packages, and winning over what is inferred
     (sp / "zz_redirect.pth").write_text(f"# import redirect predir -> {os.path.relpath(repo / 'wrong/predir', sp)}\n")
     s = discover.scan(str(sp))
@@ -173,7 +173,7 @@ def test_stub_only_distribution(tmp_path: Path) -> None:
     sp = tmp_path / "sp"
     sp.mkdir()
     setuptools(sp, "pstub_stubs", {"pstub-stubs": f"{repo}/pstub-stubs"})
-    assert check(tmp_path, []) == {"pstub-stubs": "link"}
+    assert check(tmp_path, []) == {"pstub-stubs": "real"}
 
 
 def test_unknown_hooks(tmp_path: Path) -> None:

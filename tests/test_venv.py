@@ -32,7 +32,7 @@ def test_installed_wheel(tmp_path: Path, wheel: Path) -> None:
         assert err == "" and hooks == 1  # .pth files processed twice in a venv: start-up ran once
     main = str(sp / "_pep660_static/main")
     assert path.index(main) == path.index(str(sp)) + 1 and len(path) == len(set(path))
-    assert overlay(sp) == {"psix": "link"}
+    assert overlay(sp) == {"psix": "real"}
     imported = subprocess.run([str(python), "-c", "import psix; print(psix.__file__)"], capture_output=True, text=True)
     assert os.path.normpath(imported.stdout.strip()) == str(repo / "psix" / "__init__.py")
 
@@ -46,7 +46,7 @@ def test_start_file_alone_on_315(tmp_path: Path, wheel: Path) -> None:
     setuptools(sp, "psix", {"psix": f"{repo}/psix"})
     path, hooks, err = start(python, PEP660_STATIC_DEBUG="1")
     if sys.version_info >= (3, 15):
-        assert err == "" and hooks == 1 and overlay(sp) == {"psix": "link"}
+        assert err == "" and hooks == 1 and overlay(sp) == {"psix": "real"}
         path, hooks, err = start(python)  # now with 01_pep660_static.pth: same final sys.path
         main = str(sp / "_pep660_static/main")
         assert path.index(main) == path.index(str(sp)) + 1 and len(path) == len(set(path))
@@ -65,6 +65,7 @@ def test_uninstall_leaves_python_unchanged_and_silent(tmp_path: Path, wheel: Pat
     assert (sp / "01_pep660_static.pth").exists()  # generated after install: the installer leaves it
     path, hooks, err = start(python, PEP660_STATIC_DEBUG="1")
     assert err == "" and hooks == 0 and str(sp / "_pep660_static/main") not in path
+    assert str(repo) not in path and str(repo) + os.sep not in path  # nor the real folder shown to ty
 
 
 def test_clean_command_leaves_nothing_generated(tmp_path: Path, wheel: Path) -> None:
@@ -74,6 +75,6 @@ def test_clean_command_leaves_nothing_generated(tmp_path: Path, wheel: Path) -> 
     repo = files(tmp_path / "repo", {"psix/__init__.py": ""})
     setuptools(sp, "psix", {"psix": f"{repo}/psix"})
     start(python)
-    assert overlay(sp) == {"psix": "link"}
+    assert overlay(sp) == {"psix": "real"}
     subprocess.run([str(python), "-m", "pep660_static", "clean"], check=True, capture_output=True, env=env())
     assert not {"_pep660_static", "_pep660_static.d", "01_pep660_static.pth"} & set(os.listdir(sp))

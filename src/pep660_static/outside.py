@@ -132,8 +132,9 @@ def _info(python: str) -> dict[str, Any]:
 
 
 def folders(python: str) -> list[str]:
-    """Refresh if needed; the folders to give tools, in search order (they go before site-packages). Only
-    folders holding something: none when the environment has no editable install to add."""
+    """Refresh if needed; the folders to give tools, in search order (they go before site-packages): the overlay,
+    then the real folders shown as they are. Only folders holding something: none when the environment has no
+    editable install to add."""
     info = _info(python)
     out = []
     for sitedir in info["sitedirs"]:
@@ -147,6 +148,11 @@ def folders(python: str) -> list[str]:
         if not done:
             raise Busy(f"another process is still rebuilding the overlay of {sitedir} after {WAIT:.0f} s")
         out += [p for view in ("before", "main") if os.path.isdir(p := os.path.join(home, ROOT, view)) and os.listdir(p)]
+        try:
+            with open(os.path.join(home, ROOT, build.FOLDERS), encoding="utf-8") as f:
+                out += [p for p in f.read().splitlines() if p not in out]
+        except OSError:
+            pass
     return out
 
 

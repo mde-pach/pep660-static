@@ -436,6 +436,7 @@ def check(tmp: Path, names: list[str], stderr_ok: bool = False) -> dict[str, str
     build.refresh(str(sp), home=str(tmp / "cache"))
     assert snapshot(sp) == site_before, "second way wrote into site-packages"
     extra = [str(p) for v in ("before", "main") if (p := tmp / "cache/_pep660_static" / v).is_dir()]
+    extra += real_folders(tmp / "cache")
     for view in (extra + baseline.path, extra + ty_paths(sp)):
         for name in names:
             assert same(baseline.mods[name], tool_find(view, name)), ("outside", name, view)
@@ -453,11 +454,25 @@ def check(tmp: Path, names: list[str], stderr_ok: bool = False) -> dict[str, str
     return overlay(sp)
 
 
+def real_folders(home: Path) -> list[str]:
+    """The real folders given to tools as they are (build.FOLDERS of the current generation)."""
+    try:
+        return (home / "_pep660_static" / build.FOLDERS).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+
+
 def overlay(sp: Path, view: str = "main") -> dict[str, str]:
+    """Top-level names tools get from pep660-static: "link" or "folder" in the overlay, "real" for a name its
+    real folder shows (main view only)."""
     folder = sp / "_pep660_static" / view
-    if not folder.is_dir():
-        return {}
-    return {p.name: "link" if _is_link(p) or not p.is_dir() else "folder" for p in folder.iterdir()}
+    out: dict[str, str] = {}
+    if folder.is_dir():
+        out = {p.name: "link" if _is_link(p) or not p.is_dir() else "folder" for p in folder.iterdir()}
+    if view == "main":
+        for real in real_folders(sp):
+            out |= {n: "real" for n in os.listdir(real) if n != "__pycache__" and not n.startswith(".")}
+    return out
 
 
 def _is_link(path: Path) -> bool:

@@ -75,6 +75,9 @@ class Fixture:
     # must be imported from its declared location (`Module.path`), or from site-packages if regular
     # (`holder@frontend` limits a claim to one installer)
     unreachable: tuple[str, ...] = ()
+    # unreachable probes beside the installed package in its folder: with pep660-static, tools may see them (the
+    # folder is given as it is, so the package shows at its real path; agreed), Python still never imports them
+    neighbours: tuple[str, ...] = ()
     # probes the install itself places in site-packages (generated files of an editable install)
     site_holders: tuple[str, ...] = ()
     # files of the consumer's own project, next to its tests/test_check.py
@@ -156,13 +159,14 @@ def _fixtures() -> list[Fixture]:
     ))
     fx.append(Fixture(
         "st-flat-siblings", "setuptools flat layout with tests/ and scripts/ beside the package: only psib is installed,"
-        " so tests.helpers and scripts.tool must stay unresolved from outside the project",
+        " so Python never imports tests.helpers or scripts.tool; tools may see them with the package's real folder",
         {"pyproject.toml": ST + project("psib"), **pkg("psib"), "tests/helpers.py": CORE, "scripts/tool.py": CORE},
         (Module("psib", "psib"), Module("tests", "tests", "namespace", "tests.helpers"),
          Module("scripts", "scripts", "namespace", "scripts.tool"),
          Module("tests", "tests", "namespace", "tests.helpers", bare=True),
          Module("scripts", "scripts", "namespace", "scripts", bare=True)),
         unreachable=("tests.helpers", "scripts.tool", "scripts"),
+        neighbours=("tests.helpers", "scripts.tool", "scripts"),
     ))
 
     fx.append(Fixture(

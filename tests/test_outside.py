@@ -13,7 +13,17 @@ from pathlib import Path
 
 import pytest
 from conftest import UV, install, venv
-from support import ROOT, SRC, env, files, setuptools, snapshot, venv_python, venv_site
+from support import (
+    ROOT,
+    SRC,
+    env,
+    files,
+    real_folders,
+    setuptools,
+    snapshot,
+    venv_python,
+    venv_site,
+)
 
 from pep660_static import __main__, links, outside
 from pep660_static._startup import DATA
@@ -88,7 +98,9 @@ def test_find_python(target: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPat
 def test_base_python_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PEP660_STATIC_CACHE", str(tmp_path / "cache"))
     base = getattr(sys, "_base_executable", sys.executable)
-    assert outside.folders(base) == [] or all(str(tmp_path) in f for f in outside.folders(base))
+    shown = outside.folders(base)  # the overlay in our cache; real folders are the projects' own
+    real = [f for home in (tmp_path / "cache").iterdir() if home.is_dir() for f in real_folders(home)]
+    assert all(str(tmp_path) in f or f in real for f in shown)
 
 
 def test_installed_in_the_environment_too_builds_its_own_copy(target: Path, tmp_path: Path, wheel: Path) -> None:
@@ -265,7 +277,7 @@ def test_target_older_than_python_3_10(tmp_path: Path) -> None:
     setuptools(sp, "psix", {"psix": f"{repo}/psix"})
     out = cli("path", "--python", str(tmp_path / "old/.venv"), PEP660_STATIC_CACHE=str(tmp_path / "cache"))
     assert out.returncode == 0, out.stderr
-    assert os.listdir(out.stdout.split()[-1]) == ["psix"]
+    assert out.stdout.split()[-1] == str(repo) and "psix" in os.listdir(repo)
     stdlib = outside._info(str(venv_python(tmp_path / "old/.venv")))["stdlib"]
     assert {"os", "asyncio", "sys", "distutils", "imp"} <= set(stdlib)  # read from its own library folders
 

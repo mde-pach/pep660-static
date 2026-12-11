@@ -49,7 +49,7 @@ def test_pep420_namespace_split_over_two_path_lines_needs_nothing(tmp_path: Path
     sp = site(tmp_path)
     dist(sp, "pone", "pone.pth", [str(one)])
     dist(sp, "ptwo", "ptwo.pth", [str(two)])
-    assert check(tmp_path, ["acme", "acme.a", "acme.b"]) == {}
+    assert check(tmp_path, ["acme", "acme.a", "acme.b"], broken=False) == {}
 
 
 def test_pep420_namespace_one_path_line_one_finder(tmp_path: Path) -> None:
@@ -111,7 +111,7 @@ def test_same_subpackage_in_two_merged_folders(tmp_path: Path) -> None:
     sp = site(tmp_path)
     setuptools(sp, "pone", {}, {"acme": [f"{one}/acme", f"{two}/acme"]})
     names = ["acme", "acme.shared", "acme.shared.a", "acme.shared.b", "acme.shared.deep",
-             "acme.shared.deep.x", "acme.shared.deep.y"]  # fmt: skip
+             "acme.shared.deep.x", "acme.shared.deep.y"]
     check(tmp_path, names)
 
 
@@ -140,7 +140,7 @@ def test_real_stubs_package_is_not_replaced(tmp_path: Path) -> None:
     repo = files(tmp_path / "repo", {"dupe/__init__.py": "", "dupe/extra.py": ""})
     setuptools(sp, "pdupe", {"dupe": f"{repo}/dupe"})
     probe_names: list[str] = []  # tools take the real stubs here, as with a normal install
-    assert check(tmp_path, probe_names) == {} and overlay(sp, "before") == {"dupe": "folder"}
+    assert check(tmp_path, probe_names, broken=False) == {} and overlay(sp, "before") == {"dupe": "folder"}
 
 
 def test_regular_wins_over_editables_and_path_line_copies(tmp_path: Path) -> None:
@@ -149,7 +149,7 @@ def test_regular_wins_over_editables_and_path_line_copies(tmp_path: Path) -> Non
     two = files(tmp_path / "two/src", {"dupe/__init__.py": "", "dupe/other.py": ""})
     editables(sp, "pone", {"dupe": f"{one}/dupe/__init__.py"})
     dist(sp, "ptwo", "ptwo.pth", [str(two)])
-    assert check(tmp_path, ["dupe", "dupe.base", "dupe.extra", "dupe.other"]) == {}
+    assert check(tmp_path, ["dupe", "dupe.base", "dupe.extra", "dupe.other"], broken=False) == {}
 
 
 def test_portion_under_regular_package_is_hidden(tmp_path: Path) -> None:
@@ -158,7 +158,7 @@ def test_portion_under_regular_package_is_hidden(tmp_path: Path) -> None:
     two = files(tmp_path / "two", {"dupe/ns/x.py": ""})
     dist(sp, "pone", "pone.pth", [str(one)])
     setuptools(sp, "ptwo", {}, {"dupe.ns": [f"{two}/dupe/ns"]})
-    assert check(tmp_path, ["dupe", "dupe.hidden", "dupe.ns", "dupe.ns.x"]) == {}
+    assert check(tmp_path, ["dupe", "dupe.hidden", "dupe.ns", "dupe.ns.x"], broken=False) == {}
 
 
 def test_hook_keyed_on_exact_child_is_visible(tmp_path: Path) -> None:
@@ -186,7 +186,7 @@ def test_two_path_line_copies(tmp_path: Path) -> None:
     sp = site(tmp_path)
     dist(sp, "pa", "a.pth", [str(one)])
     dist(sp, "pb", "b.pth", [str(two)])
-    assert check(tmp_path, ["dupe", "dupe.a", "dupe.b"]) == {}  # dupe.b must not resolve: it does not
+    assert check(tmp_path, ["dupe", "dupe.a", "dupe.b"], broken=False) == {}  # dupe.b must not resolve: it does not
 
 
 def test_path_line_copy_and_finder_copy(tmp_path: Path) -> None:
@@ -195,7 +195,7 @@ def test_path_line_copy_and_finder_copy(tmp_path: Path) -> None:
     sp = site(tmp_path)
     dist(sp, "pa", "a.pth", [str(one)])
     editables(sp, "pb", {"dupe": f"{two}/dupe/__init__.py"})
-    assert check(tmp_path, ["dupe", "dupe.a", "dupe.b"]) == {}
+    assert check(tmp_path, ["dupe", "dupe.a", "dupe.b"], broken=False) == {}
     setuptools(sp, "pc", {"dupe": f"{two}/dupe"})  # setuptools still answers the children the path copy lacks
     check(tmp_path, ["dupe", "dupe.a", "dupe.b"])
 
@@ -206,7 +206,7 @@ def test_path_line_namespace_copy_hides_finder_copy(tmp_path: Path) -> None:
     sp = site(tmp_path)
     dist(sp, "pa", "a.pth", [str(one)])
     editables(sp, "pb", {"dupe": f"{two}/dupe/__init__.py"})
-    assert check(tmp_path, ["dupe", "dupe.a", "dupe.b"]) == {}
+    assert check(tmp_path, ["dupe", "dupe.a", "dupe.b"], broken=False) == {}
 
 
 def test_scikit_build_core_front_finder_beats_site_packages(tmp_path: Path) -> None:
@@ -252,20 +252,20 @@ def test_package_dir_renames_and_py_modules(tmp_path: Path) -> None:
     setuptools(sp, "mods", {"root_mod": f"{mods}/root_mod.py", "lib_mod": f"{mods}/lib/lib_mod"})
     setuptools(sp, "roots", {"pone": f"{roots}/lib/pone", "ptwo": f"{roots}/test/lib/ptwo"})
     names = ["pflat", "tests", "pthree", "pfoo", "pfoo.m", "testbed", "testbed.core", "org.my.x", "org.my.x.y",
-             "root_mod", "lib_mod", "pone", "ptwo"]  # fmt: skip
+             "root_mod", "lib_mod", "pone", "ptwo"]
     shown = check(tmp_path, names)
     # under their own names: their folders as they are; renamed, or the project's root itself: links
     # under their own names: their folders as they are; renamed, the project's root itself, or beside a package
     # with an __init__ (big/sub/flat/tests): links
     assert {k: shown[k] for k in ("pflat", "pone", "ptwo", "root_mod.py", "pthree", "pfoo", "testbed")} == {
         "pflat": "link", "pone": "real", "ptwo": "real", "root_mod.py": "real",
-        "pthree": "link", "pfoo": "link", "testbed": "link"}  # fmt: skip
+        "pthree": "link", "pfoo": "link", "testbed": "link"}
     assert "tests" not in shown
 
 
 def test_uv_workspace_members(tmp_path: Path) -> None:
     ws = files(tmp_path / "ws", {"pyproject.toml": "", "packages/a/pyproject.toml": "", "packages/a/src/wa/__init__.py": "",
-                                 "packages/b/pyproject.toml": "", "packages/b/src/wb/__init__.py": ""})  # fmt: skip
+                                 "packages/b/pyproject.toml": "", "packages/b/src/wb/__init__.py": ""})
     sp = site(tmp_path)
     dist(sp, "wa", "_wa.pth", [f"{ws}/packages/a/src"])
     dist(sp, "wb", "_wb.pth", [f"{ws}/packages/b/src"])
@@ -285,7 +285,7 @@ def test_pip_install_e_git_checkout(tmp_path: Path) -> None:
 
 def test_flat_layout_exposes_only_the_package(tmp_path: Path) -> None:
     repo = files(tmp_path / "repo", {"setup.py": "", "psib/__init__.py": "", "tests/__init__.py": "",
-                                     "tests/helpers.py": "", "scripts/run.py": "", "loose.py": ""})  # fmt: skip
+                                     "tests/helpers.py": "", "scripts/run.py": "", "loose.py": ""})
     app = files(tmp_path / "app", {"tests/test_app.py": ""})  # the app's own tests/ namespace folder
     sp = site(tmp_path)
     setuptools(sp, "psib", {"psib": f"{repo}/psib"})
@@ -301,7 +301,7 @@ def test_flat_layout_shows_its_real_folder(tmp_path: Path) -> None:
     repo = files(tmp_path / "repo", {"setup.py": "", "psib/__init__.py": "", "psib/m.py": "", "tests/test_m.py": "",
                                      "docs/conf.py": "", "psib.egg-info/PKG-INFO": "Name: psib\nVersion: 9.9\n",
                                      "psib/__pycache__/m.cpython-312.pyc": "",  # Python already ran it
-                                     "psib/data/x.py": ""})  # a namespace subfolder, listed by setuptools  # fmt: skip
+                                     "psib/data/x.py": ""})  # a namespace subfolder, listed by setuptools
     app = files(tmp_path / "app", {"tests/helpers.py": ""})  # where a tool is opened: first in its search
     sp = site(tmp_path)
     setuptools(sp, "psib", {"psib": f"{repo}/psib"}, {"psib.data": [f"{repo}/psib/data"]})

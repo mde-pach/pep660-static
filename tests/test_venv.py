@@ -11,7 +11,7 @@ from conftest import UV, install, venv
 from support import env, files, overlay, setuptools, venv_python
 
 SHOW = ("import json, sys; print(json.dumps([sys.path, "
-        "sum(getattr(h, '__module__', '') == 'pep660_static._startup' for h in sys.path_hooks)]))")  # fmt: skip
+        "sum(getattr(h, '__module__', '') == 'pep660_static._startup' for h in sys.path_hooks)]))")
 
 
 def start(python: Path, **extra: str) -> tuple[list[str], int, str]:

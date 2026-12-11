@@ -25,7 +25,7 @@ import sys
 import sysconfig
 
 from . import build, discover, outside
-from ._startup import ROOT, stale
+from ._startup import ABOVE, ROOT, stale
 
 
 def _outside(args: argparse.Namespace, tool: list[str]) -> int:
@@ -54,7 +54,7 @@ def _outside(args: argparse.Namespace, tool: list[str]) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="pep660-static", description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)  # fmt: skip
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", nargs="?", default="status", choices=["status", "refresh", "clean", "path", "run"])
     parser.add_argument("--site", default=sysconfig.get_path("purelib"), help="site-packages folder")
     parser.add_argument("--python", help="target interpreter or venv (path, run)")
@@ -85,6 +85,12 @@ def main(argv: list[str] | None = None) -> int:
         with open(os.path.join(site, ROOT, build.FOLDERS), encoding="utf-8") as f:
             for folder in f.read().splitlines():
                 print(f"folder: {folder}")
+    except OSError:
+        pass
+    try:
+        with open(os.path.join(site, ROOT, ABOVE), encoding="utf-8") as f:
+            for line in f.read().splitlines():
+                print(f"folder for an editor opened above it: {line.rpartition(chr(9))[0]}")
     except OSError:
         pass
     problems = discover.scan(site).problems

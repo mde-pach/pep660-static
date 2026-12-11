@@ -116,7 +116,7 @@ def test_neighbour_added_later_brings_the_link_back(tmp_path: Path) -> None:
 def test_fresh_start_imports_nothing_beyond_os_and_sys(tmp_path: Path) -> None:
     sp = installed(tmp_path)
     script = ("import os, sys; sys.path.insert(0, sys.argv[2]); before = set(sys.modules); import pep660_static._startup as s;"
-              "s.startup(sys.argv[1]); print(sorted(set(sys.modules) - before))")  # fmt: skip
+              "s.startup(sys.argv[1]); print(sorted(set(sys.modules) - before))")
     run = subprocess.run([sys.executable, "-B", "-I", "-S", "-c", script, str(sp), str(SRC)], capture_output=True, text=True, env=env())
     assert eval(run.stdout) == ["atexit", "pep660_static", "pep660_static._startup"]
     assert not _startup.stale(str(sp))
@@ -164,7 +164,7 @@ def test_installer_inside_python_is_seen_at_exit(tmp_path: Path) -> None:
         support.setuptools(pathlib.Path({str(sp)!r}), "plate", {{"plate": {str(tmp_path / "repo/late")!r}}})
     """)
     run = subprocess.run([sys.executable, "-B", "-I", "-S", "-c", script], capture_output=True, text=True,
-                         env=env(PEP660_STATIC_DEBUG="1"))  # fmt: skip
+                         env=env(PEP660_STATIC_DEBUG="1"))
     assert run.returncode == 0 and run.stderr == ""
     assert "plate" in overlay(sp)  # rebuilt at exit, before any other start
 
@@ -289,5 +289,79 @@ def test_command_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Non
     generated = {"01_pep660_static.pth", "_pep660_static", "_pep660_static.d"}
     assert not generated & set(os.listdir(sp))
     run = subprocess.run([sys.executable, "-m", "pep660_static", "--site", str(sp)], capture_output=True, text=True,
-                         env=env(PYTHONPATH=str(SRC)))  # fmt: skip
+                         env=env(PYTHONPATH=str(SRC)))
     assert run.returncode == 0 and "state: stale" in run.stdout
+
+
+# ---- an editor opened above a project: pyright's own question gets the real folder (see _startup.above) ----
+
+
+def opened_above(tmp: Path) -> tuple[Path, str]:
+    """A folder holding a flat-layout project (its package next to a tests/ package) and an app; the overlay
+    built. Returns that folder and the overlay root."""
+    root = files(tmp / "ws", {"mylib/setup.py": "", "mylib/mylib/__init__.py": "", "mylib/tests/__init__.py": "",
+                              "app/main.py": ""})
+    sp = tmp / "sp"
+    sp.mkdir()
+    setuptools(sp, "mylib", {"mylib": f"{root}/mylib/mylib"})
+    build.refresh(str(sp))
+    return root, str(sp / "_pep660_static")
+
+
+def test_real_folder_for_an_editor_opened_above_the_project_only(tmp_path: Path) -> None:
+    root, home = opened_above(tmp_path)
+    assert overlay(tmp_path / "sp") == {"mylib": "link"}  # every other tool, any folder: the link
+    assert _startup.above(home, str(root)) == [str(root / "mylib")]
+    assert _startup.above(home, str(tmp_path)) == [str(root / "mylib")]  # higher up too
+    for where in ("mylib", "mylib/tests", "app"):  # on the project: found there already; elsewhere: never
+        assert _startup.above(home, str(root / where)) == []
+
+
+@pytest.mark.parametrize("where", ["app/tests/helpers.py", "tests/x.py", "app/tests.py", "a/b/c/tests.pyi", "setup.py",
+                                   "app/setup/__init__.py"])
+def test_no_real_folder_when_one_of_its_names_is_found_in_the_editor_folder(tmp_path: Path, where: str) -> None:
+    root, home = opened_above(tmp_path)
+    files(root, {where: ""})  # added after the build: decided when pyright asks, nothing to rebuild
+    assert _startup.above(home, str(root)) == []
+
+
+@pytest.mark.parametrize("where", ["env/lib/tests/x.py", ".cache/tests/x.py", "node_modules/tests/x.py",
+                                   "app/__pycache__/tests.py", "app/tests_more/x.py", "app/tests.txt"])
+def test_names_in_environments_hidden_folders_or_non_modules_do_not_count(tmp_path: Path, where: str) -> None:
+    root, home = opened_above(tmp_path)
+    files(root, {where: "", "env/pyvenv.cfg": ""})
+    assert _startup.above(home, str(root)) == [str(root / "mylib")]
+
+
+def test_too_large_an_editor_folder_keeps_the_link(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root, home = opened_above(tmp_path)
+    monkeypatch.setattr(_startup, "SCAN_LIMIT", 1)  # the folder itself, then app/: one too many
+    assert _startup.above(home, str(root)) == []
+
+
+SYS_PATH = "import json, sys; print(json.dumps(sys.path))"
+
+
+def test_only_pyright_question_gets_the_real_folder_and_python_never_imports_from_it(
+    tmp_path: Path, wheel: Path
+) -> None:
+    from conftest import install, venv
+    from support import venv_python
+
+    root = files(tmp_path / "ws", {"mylib/setup.py": "", "mylib/mylib/__init__.py": "", "mylib/tests/__init__.py": ""})
+    sp = venv(root / ".venv")
+    python = str(venv_python(root / ".venv"))
+    install(Path(python), wheel)
+    setuptools(sp, "mylib", {"mylib": f"{root}/mylib/mylib"})
+    subprocess.run([python, "-c", ""], check=True, env=env())
+
+    def ask(code: str, cwd: Path) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([python, "-c", code], cwd=cwd, capture_output=True, text=True, env=env(), check=False)
+
+    shown, main = str(root / "mylib") + os.sep, str(sp / "_pep660_static/main")
+    asked = json.loads(ask(f"orig_sys_path = 0; {SYS_PATH}", root).stdout)  # pyright's one-liner names it
+    assert asked.index(shown) == asked.index(main) - 1  # before the link: pyright keeps the first
+    assert shown not in json.loads(ask(SYS_PATH, root).stdout)  # any other Python start
+    assert shown not in json.loads(ask(f"orig_sys_path = 0; {SYS_PATH}", root / "mylib").stdout)
+    run = ask("orig_sys_path = 0; import tests", root)
+    assert "ModuleNotFoundError" in run.stderr  # even that process: the folder is for pyright's eyes only

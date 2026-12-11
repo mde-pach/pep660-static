@@ -12,7 +12,7 @@ import sys
 from typing import Any
 
 from . import build, discover, links
-from ._startup import ROOT
+from ._startup import ROOT, above
 
 WAIT = 120.0  # seconds to wait for another process rebuilding the same overlay (it takes about a second)
 
@@ -96,7 +96,7 @@ def _stamp(python: str) -> list[object]:
     exe = os.path.dirname(os.path.abspath(python))
     out: list[object] = [hashlib.sha256(INFO.encode()).hexdigest()]
     for path, follow in ((python, False), (python, True), (os.path.join(exe, "pyvenv.cfg"), True),
-                         (os.path.join(os.path.dirname(exe), "pyvenv.cfg"), True)):  # fmt: skip
+                         (os.path.join(os.path.dirname(exe), "pyvenv.cfg"), True)):
         try:
             st = os.stat(path, follow_symlinks=follow)
             out.append([os.path.realpath(path) if follow else os.path.abspath(path), st.st_mtime_ns, st.st_size])
@@ -131,10 +131,11 @@ def _info(python: str) -> dict[str, Any]:
     return info
 
 
-def folders(python: str) -> list[str]:
+def folders(python: str, opened: str | None = None) -> list[str]:
     """Refresh if needed; the folders to give tools, in search order (they go before site-packages): the overlay,
     then the real folders shown as they are. Only folders holding something: none when the environment has no
-    editable install to add."""
+    editable install to add. `opened`: the folder pyright is run from, which may get some real folders before
+    the overlay (see _startup.above)."""
     info = _info(python)
     out = []
     for sitedir in info["sitedirs"]:
@@ -144,10 +145,14 @@ def folders(python: str) -> list[str]:
         # to date only by the environment's Python starting, and may be another version of pep660-static
         home = os.path.join(cache_root(), hashlib.sha256(sitedir.encode()).hexdigest()[:16])
         done = build.refresh(sitedir, home=home, suffixes=tuple(info["suffixes"]), stdlib=frozenset(info["stdlib"]),
-                             wait=WAIT)  # fmt: skip
+                             wait=WAIT)
         if not done:
             raise Busy(f"another process is still rebuilding the overlay of {sitedir} after {WAIT:.0f} s")
-        out += [p for view in ("before", "main") if os.path.isdir(p := os.path.join(home, ROOT, view)) and os.listdir(p)]
+        views = [p for view in ("before", "main")
+                 if os.path.isdir(p := os.path.join(home, ROOT, view)) and os.listdir(p)]
+        shown = above(os.path.join(home, ROOT), opened) if opened is not None else []
+        at = len(views) - views[-1:].count(os.path.join(home, ROOT, "main"))  # as inside: right before main
+        out += [p for p in [*views[:at], *shown, *views[at:]] if p not in out]
         try:
             with open(os.path.join(home, ROOT, build.FOLDERS), encoding="utf-8") as f:
                 out += [p for p in f.read().splitlines() if p not in out]
@@ -252,7 +257,7 @@ def command(argv: list[str], python: str) -> tuple[list[str], dict[str, str]]:
             return argv, env
         # first: of two overrides of one setting, ruff keeps the first (and any override beats a config file)
         return [*argv[:2], "--config", config, *argv[2:]], env
-    dirs = folders(python)
+    dirs = folders(python, os.getcwd() if tool in ("pyright", "basedpyright") else None)
     if tool == "ty":  # ty check --extra-search-path F ... --python P
         extra = [a for d in dirs for a in ("--extra-search-path", d)]
         extra += [] if "--python" in argv else ["--python", python]

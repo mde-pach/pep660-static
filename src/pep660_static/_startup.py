@@ -14,6 +14,11 @@ if TYPE_CHECKING:
 ROOT = "_pep660_static"  # link to the current generation; holds the views "main" and "before"
 DATA = "_pep660_static.d"  # state file, lock, generations
 STATE = os.path.join(DATA, "state")
+ABOVE = "above"  # in a generation: "folder<TAB>its other names", for an editor opened above that folder
+QUESTION = "orig_sys_path"  # in the one-liner pyright (and Pylance, basedpyright) runs to read sys.path
+SCAN_LIMIT = 20000  # folders looked at under an editor's folder; beyond, a name is assumed found
+SKIP = ("node_modules", "__pycache__", "site-packages")
+MODULE = (".py", ".pyi", ".so", ".pyd")
 
 _seen: list[str] = []  # site-packages folders already handled in this process
 _roots: list[str] = []  # overlay roots hidden from Python
@@ -109,6 +114,58 @@ def _expose(sitedir: str) -> None:
         sys.path_importer_cache[shown] = _HIDDEN
         if shown not in sys.path:
             sys.path.append(shown)
+    if any(QUESTION in a for a in getattr(sys, "orig_argv", ())):  # this process only answers pyright
+        for folder in above(root, os.getcwd()):
+            shown = folder.rstrip(os.sep) + os.sep
+            _shown.add(shown)
+            sys.path_importer_cache[shown] = _HIDDEN
+            if shown not in sys.path:
+                sys.path.insert(sys.path.index(main) if main in sys.path else len(sys.path), shown)
+
+
+def above(root: str, opened: str) -> list[str]:
+    """The real folders to give pyright, before the links, when an editor has `opened` open.
+
+    Pyright reads sys.path by running Python from the folder an editor has open. Opened above a project whose
+    folder also holds a package such as tests/, it finds the project's package through the link and shows its
+    site-packages path (its own fallback, the folders above the importing file, only runs when nothing is
+    found). It gets the real folder when none of that folder's other names exists anywhere in the opened
+    folder: pyright keeps one answer per name, so a `tests` found there would be every file's `tests`."""
+    try:
+        with open(os.path.join(root, ABOVE), encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return []
+    opened = os.path.realpath(opened)
+    out = []
+    for line in lines:
+        folder, _, names = line.rpartition("\t")
+        real = os.path.realpath(folder)
+        try:
+            if real == opened or os.path.commonpath([opened, real]) != opened:
+                continue  # opened on the project (pyright finds it there) or elsewhere (must not see the rest)
+        except ValueError:  # another drive
+            continue
+        if not _found_under(opened, real, set(names.split())):
+            out.append(folder)
+    return out
+
+
+def _found_under(top: str, skip: str, names: set[str]) -> bool:
+    """One of `names` is a folder or module somewhere under `top`, outside `skip`, environments and hidden
+    folders. True as well when there is too much to look at."""
+    count = 0
+    for folder, subs, entries in os.walk(top):
+        count += 1
+        if count > SCAN_LIMIT:
+            return True
+        if "pyvenv.cfg" in entries:
+            subs[:] = []
+            continue
+        subs[:] = [s for s in subs if not s.startswith(".") and s not in SKIP and os.path.join(folder, s) != skip]
+        if names.intersection(subs) or any(e.endswith(MODULE) and e.split(".")[0] in names for e in entries):
+            return True
+    return False
 
 
 def _at_exit() -> None:

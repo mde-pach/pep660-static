@@ -29,6 +29,10 @@ before any Python start), inside_compiled (ty after an install that compiles byt
 Plus, per cell: Python imports the same files with pep660-static used either way, and using it from
 outside changes nothing in the environment or the project.
 
+Every case also shows its problem: some answer is wrong with the editable install alone, except in the cells
+of ALONE_OK, measured to be right already (pep660-static must keep them so). Otherwise a case could pass with
+or without pep660-static and prove nothing.
+
 Usage:  python tests/integration/score.py     Writes results/summary.md and results/checks.json;
 exits 1 if a check other than the editable install alone (and ty before any Python start) fails.
 """
@@ -43,8 +47,21 @@ from env import RESULTS
 Json = dict[str, Any]
 CHECKERS = ("ty", "pyright", "basedpyright", "mypy")
 NOT_OK = {"unresolved", "skipped"}
+# installers with which the editable install alone already gets every answer right (measured)
+ALONE_OK: dict[str, set[str]] = {
+    "handwritten-pth": {"none"},  # a folder line: what tools read anyway
+    "st-uninstalled": {"none"}, "uninstalled-flat": {"none"}, "uninstalled-python-dir": {"none"},
+    "uninstalled-subdir": {"none"},  # nothing installed: nothing to fix
+    "hatch-renamed": {"pdm", "pip", "poetry", "uv"},
+    "ns-into-regular-pkg": {"pip", "uv"},
+    "st-renamed@compat": {"pip", "uv"},  # compat mode: folder lines
+    "hatch-flat@exact": {"pdm", "poetry", "uv"}, "hatch-src@exact": {"pdm", "poetry", "uv"},
+    "pdm-lib@editables": {"pdm", "poetry", "uv"}, "pdm-src@editables": {"pdm", "poetry", "uv"},
+    "st-legacy-develop": {"pip"},
+}
 COLUMNS = ("editable", "outside", "inside", "inside_cold", "inside_compiled")
-NAMES = {"python": "Python's own imports (the reference)", "editable": "Editable install alone (the problem)",
+NAMES = {"problem": "Each case shows its problem alone (or is measured right alone)",
+         "python": "Python's own imports (the reference)", "editable": "Editable install alone (the problem)",
          "outside": "pep660-static used from outside", "inside": "pep660-static installed in the environment",
          "inside_cold": "  ty before any Python start (nothing built yet: expected to fail)", "inside_compiled": "  ty after `uv sync --compile-bytecode`",
          "unchanged": "Python's imports and your files unchanged"}
@@ -192,6 +209,23 @@ def unchanged_checks(row: Json) -> list[Json]:
     return out
 
 
+def problem_checks(checks: list[Json]) -> list[Json]:
+    """Per editable install: something is wrong with it alone, unless ALONE_OK says it is measured right."""
+    broken: dict[tuple[str, str], bool] = {}
+    for c in checks:
+        if c["column"] == "editable":
+            key = (c["case"], c["frontend"])
+            broken[key] = broken.get(key, False) or not c["pass"]
+    out = []
+    for (case, frontend), wrong in sorted(broken.items()):
+        want = frontend not in ALONE_OK.get(case, set())
+        out.append({"case": case, "frontend": frontend, "set": "-", "column": "problem", "vantage": "-",
+                    "tool": "all", "probe": "editable install alone", "where": "-",
+                    "want": ["some answer wrong" if want else "every answer right"],
+                    "got": "some answer wrong" if wrong else "every answer right", "pass": wrong == want})
+    return out
+
+
 def main() -> int:
     raw = json.loads((RESULTS / "raw.json").read_text())
     sets: list[str] = raw["meta"]["sets"]
@@ -216,6 +250,7 @@ def main() -> int:
                                     ("inside_cold", row["inside_cold"][s][v]["status"]),
                                     ("inside_compiled", row["inside_compiled"][s][v]["status"])):
                     checks += [{**cell, "set": s, **c} for c in judge(row, fx, v, col, status, alone, normal)]
+    checks += problem_checks(checks)
     (RESULTS / "checks.json").write_text(json.dumps(checks, indent=1))
 
     meta = raw["meta"]
@@ -223,7 +258,8 @@ def main() -> int:
              f"{meta['generated']}, {meta['platform']}, shard {meta['shard']}, {meta['wheel']}.", "",
              f"{len({r['case'] for r in raw['cells']})} cases, {len(raw['cells'])} editable installs, "
              f"{len(normals)} normal installs as reference.", ""]
-    rows = [("-", "python"), *((s, col) for s in sets for col in COLUMNS), ("-", "unchanged"), ("-", "harness")]
+    rows = [("-", "problem"), ("-", "python"), *((s, col) for s in sets for col in COLUMNS)]
+    rows += [("-", "unchanged"), ("-", "harness")]
     lines += ["| Checkers | | Checks | Passed | Failed | Failed by tool |", "|---|---|---:|---:|---:|---|"]
     for s, col in rows:
         cs = [c for c in checks if c["column"] == col and c["set"] == s]

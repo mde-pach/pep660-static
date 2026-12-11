@@ -5,29 +5,29 @@ import os
 import time
 
 from . import discover, links, resolve
-from ._startup import DATA, ROOT, STATE, mtime, stale
+from ._startup import ABOVE, DATA, ROOT, STATE, mtime, stale
 from .discover import Tree
 
 PTH = "01_pep660_static.pth"
 FOLDERS = "folders"  # in a generation: the real folders given to tools as they are, one per line
 
 
-def pth(main: str, folders: list[str], guard: str) -> str:
+def pth(sitedir: str, main: str, folders: list[str], guard: str) -> str:
     """01_pep660_static.pth: folder lines for ty, which reads them without running anything. Python reads them
-    too: the import line after them takes back each real folder that was not already on sys.path (the start-up
-    adds it in a spelling Python is kept away from), then drops duplicates, and the overlay itself if
-    pep660-static was removed (nothing would hide it from Python any more)."""
-    lines = [main]
-    fix = ["sys.path[:] = list(dict.fromkeys(sys.path))"]
+    too: the import line after them takes back each real folder found after site-packages on sys.path (the
+    start-up adds it in a spelling Python is kept away from). No other .pth file lists a real folder (see
+    resolve), so only this file can have put it there; one found before site-packages was already there for
+    other reasons (PYTHONPATH) and stays. Python 3.15+ runs import lines after every folder line, hence a
+    rule on positions rather than a record taken before. Then duplicates are dropped, and the overlay itself
+    if pep660-static was removed (nothing would hide it from Python any more)."""
+    folders = [os.path.abspath(f) for f in folders]  # as site spells what it adds
+    fix = []
     if folders:
-        had = ", ".join(f"{f!r} in sys.path" for f in folders)
-        lines.append(f"import site, sys; site._pep660_static_had = [{had}]")
-        lines += folders
-        fix = [f"h = getattr(site, '_pep660_static_had', None) or {[False] * len(folders)!r}"]
-        fix += [f"h[{i}] or {f!r} not in sys.path or sys.path.remove({f!r})" for i, f in enumerate(folders)]
-        fix += ["sys.path[:] = list(dict.fromkeys(sys.path))"]
+        fix.append(f"s = sys.path.index({sitedir!r}) if {sitedir!r} in sys.path else len(sys.path)")
+        fix += [f"{f!r} in sys.path[s:] and {f!r} not in sys.path[:s] and sys.path.remove({f!r})" for f in folders]
+    fix.append("sys.path[:] = list(dict.fromkeys(sys.path))")
     fix.append(f"os.path.exists({guard!r}) or {main!r} not in sys.path or sys.path.remove({main!r})")
-    return "\n".join([*lines, "import os, site, sys; " + "; ".join(fix)]) + "\n"
+    return "\n".join([main, *folders, "import os, sys; " + "; ".join(fix)]) + "\n"
 
 
 def _write(tree: Tree, dest: str, watched: set[str]) -> None:
@@ -45,7 +45,7 @@ def _write(tree: Tree, dest: str, watched: set[str]) -> None:
 
 def refresh(sitedir: str, force: bool = False, home: str | None = None,
             suffixes: tuple[str, ...] = discover.SUFFIXES, stdlib: frozenset[str] = discover.STDLIB,
-            wait: float = 0.0) -> bool:  # fmt: skip
+            wait: float = 0.0) -> bool:
     """Rebuild the overlay of `sitedir` if stale (or `force`), in `home` (default: `sitedir` itself; else a
     cache folder, and no .pth file). False when another process is still rebuilding after `wait` seconds: keep
     the previous result. With a wait, a rebuild by another process that ends in time is used as it is."""
@@ -64,6 +64,7 @@ def refresh(sitedir: str, force: bool = False, home: str | None = None,
         os.mkdir(generation)
         _write(overlay.main, os.path.join(generation, "main"), scan.watched)
         links.write(os.path.join(generation, FOLDERS), "".join(f + "\n" for f in overlay.folders))
+        links.write(os.path.join(generation, ABOVE), "".join(f"{f}\t{' '.join(n)}\n" for f, n in overlay.above.items()))
         if overlay.before:
             _write(overlay.before, os.path.join(generation, "before"), scan.watched)
         root = os.path.join(home, ROOT)
@@ -71,7 +72,7 @@ def refresh(sitedir: str, force: bool = False, home: str | None = None,
         main = os.path.join(root, "main")
         guard = os.path.join(sitedir, "00_pep660_static.pth")
         if home == sitedir:  # once the folders exist
-            links.write(os.path.join(sitedir, PTH), pth(main, overlay.folders, guard))
+            links.write(os.path.join(sitedir, PTH), pth(sitedir, main, overlay.folders, guard))
         for name in os.listdir(data):
             if name.startswith("gen-") and os.path.join(data, name) != generation:
                 links.remove(os.path.join(data, name))

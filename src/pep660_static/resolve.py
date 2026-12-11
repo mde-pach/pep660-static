@@ -33,6 +33,8 @@ class Overlay:
     main: dict[str, Tree]  # after site-packages: for every tool
     before: dict[str, Tree]  # before site-packages: for tools that run Python, where site-packages must lose
     folders: list[str] = field(default_factory=list)  # real folders given as they are, after main
+    # real folders given only to an editor opened above them, where none of these other names is found
+    above: dict[str, list[str]] = field(default_factory=dict)
 
 
 _names: dict[str, frozenset[str]] = {}  # folder listings of the current plan()
@@ -202,9 +204,8 @@ class View:
         for m in children + sorted(self.extra_children(name) - set(children)):
             if (mod_ := self.find(f"{name}.{m}", dirs)) is not None:
                 out[mod_.key] = self.node(f"{name}.{m}", mod_)
-        if len(dirs) == 1 and isinstance(only, str):
-            if out == {k: v for k, v in self.listing(only).items() if k != "__pycache__"}:
-                return only  # nothing added after all (bytecode aside): one folder link
+        if len(dirs) == 1 and isinstance(only, str) and out == _no_bytecode(self.listing(only)):
+            return only  # nothing added after all: one folder link
         return out
 
     def stub(self, node: Tree, base: Tree) -> dict[str, Tree]:
@@ -222,6 +223,10 @@ class View:
             if (m := module_name(k, v, self.suffixes)) and m not in names:
                 out[m + ".pyi" if _isfile(v) else m] = b"" if _isfile(v) else {"__init__.pyi": b""}
         return out
+
+
+def _no_bytecode(listing: dict[str, Tree]) -> dict[str, Tree]:
+    return {k: v for k, v in listing.items() if k != "__pycache__"}
 
 
 def _names_in(folder: str, suffixes: tuple[str, ...]) -> set[str]:
@@ -258,7 +263,11 @@ def _real_folders(scan: Scan, overlay: Overlay, homes: dict[str, str]) -> None:
     """Move the names of `homes` (overlay key -> folder) out of the links, to their folder given as it is, where
     that folder's other entries can take no name from anyone: none is found elsewhere (the standard library,
     site-packages, a .pth folder, another editable install), and none is a package with an __init__, which would
-    win over a folder of that name without one in the project a tool is opened in (its own tests/)."""
+    win over a folder of that name without one in the project a tool is opened in (its own tests/).
+
+    A folder refused only for such a package is kept for `above`: an editor opened on a folder above it may get
+    it when that package's name, and every other name of the folder, is found nowhere else in what it opened
+    (decided at start-up, see _startup)."""
     taken = set(scan.stdlib) | scan.names | _names_in(scan.sitedir, scan.suffixes)
     for folder in scan.folders:
         taken |= _names_in(folder, scan.suffixes)
@@ -269,7 +278,10 @@ def _real_folders(scan: Scan, overlay: Overlay, homes: dict[str, str]) -> None:
     for folder, keys in by_folder.items():
         mine = {module_name(k, overlay.main[k], scan.suffixes) for k in keys}
         others = _names_in(folder, scan.suffixes) - mine
-        if others & taken or any(_regular(os.path.join(folder, n), scan.suffixes) for n in others):
+        if others & taken:
+            continue  # keep the links
+        if any(_regular(os.path.join(folder, n), scan.suffixes) for n in others):
+            overlay.above[folder] = sorted(others)
             continue  # keep the links
         for key in keys:
             del overlay.main[key]

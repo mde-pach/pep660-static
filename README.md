@@ -26,11 +26,11 @@ your sources are. Type checkers never run code, so they report your package as m
 pep660-static reads those hooks without running them and shows type checkers your package as if it
 were installed normally. What Python imports does not change.
 
-Where it can, it shows type checkers the folder that holds your package, so editors open your real
-files (go to definition, find references). That folder's other entries, such as `docs/`, become
-visible to type checkers too. When the folder also holds another package with an `__init__.py`
-(often `tests/`), it would take that name from your project's own folder, so pep660-static shows your
-package through a link in the environment instead.
+In your editor, go to definition and find references open your own files. One exception: in a
+project whose package sits next to a `tests/` folder with an `__init__.py`, opened in the editor from a
+folder above it (a monorepo, say) that also has another `tests` somewhere, they open the same file
+through a link in the environment. Showing the real one there would make the editor read the wrong
+`tests` in the other place.
 
 ## Installation
 

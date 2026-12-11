@@ -33,7 +33,7 @@ TOOLS = ROOT / "tests/integration/.tools/checkers-newest/bin"  # installed by th
 
 def cli(*args: str, cwd: Path | None = None, **extra: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run([sys.executable, "-m", "pep660_static", *args], capture_output=True, text=True, cwd=cwd,
-                          env=env(PYTHONPATH=str(SRC), **extra))  # fmt: skip
+                          env=env(PYTHONPATH=str(SRC), **extra))
 
 
 @pytest.fixture
@@ -44,7 +44,7 @@ def target(tmp_path: Path) -> Path:
     repo = files(tmp_path / "lib", {
         "setup.py": "", "psix/__init__.py": "VALUE = 1\n", "psix/py.typed": "", "tests/__init__.py": "",
         "tests/helpers.py": "", "dupe/__init__.py": "", "dupe/base.py": "BASE = 1\n", "dupe/extra.py": "EXTRA = 1\n",
-    })  # fmt: skip
+    })
     files(sp, {"dupe/__init__.py": "", "dupe/base.py": "BASE = 1\n", "dupe/py.typed": "", "dupe-1.dist-info/RECORD": ""})
     setuptools(sp, "psix", {"psix": f"{repo}/psix", "dupe": f"{repo}/dupe"})
     files(tmp_path / "proj", {"pyproject.toml": "[project]\nname = 'app'\nversion = '0'\n", "app.py": APP})
@@ -162,7 +162,7 @@ def test_path_prints_nothing_when_nothing_is_added(tmp_path: Path) -> None:
 def no_python(tmp_path: Path) -> dict[str, str]:
     """A place with no environment: no VIRTUAL_ENV, no .venv above, no python on PATH."""
     return {"VIRTUAL_ENV": "", "PATH": str(files(tmp_path / "empty-bin", {"x": ""}).parent / "empty-bin"),
-            "PEP660_STATIC_CACHE": str(tmp_path / "cache")}  # fmt: skip
+            "PEP660_STATIC_CACHE": str(tmp_path / "cache")}
 
 
 @pytest.mark.parametrize("args", [["path"], ["path", "--for", "ruff"]])
@@ -235,7 +235,7 @@ def test_path_waits_for_a_rebuild_by_another_process(target: Path, tmp_path: Pat
         assert locked
         cmd = [sys.executable, "-m", "pep660_static", "path", "--python", python]
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                env=env(PYTHONPATH=str(SRC), PEP660_STATIC_CACHE=str(tmp_path / "cache")))  # fmt: skip
+                                env=env(PYTHONPATH=str(SRC), PEP660_STATIC_CACHE=str(tmp_path / "cache")))
         time.sleep(2)
         assert proc.poll() is None  # waiting
     out, err = proc.communicate(timeout=60)
@@ -306,7 +306,7 @@ def test_real_tool(tool: str, target: Path, tmp_path: Path) -> None:
     args = {"ty": ["check", "app.py"], "mypy": ["--no-incremental", "--cache-dir", str(tmp_path / "mypy"), "app.py"]}
     cmd = [str(TOOLS / tool), *args.get(tool, ["app.py"])]
     extra = {"PEP660_STATIC_CACHE": str(tmp_path / "cache"), "PYRIGHT_PYTHON_CACHE_DIR": str(tmp_path / "pyright-cache"),
-             "NO_COLOR": "1"}  # fmt: skip
+             "NO_COLOR": "1"}
     plain = subprocess.run(cmd, cwd=target, capture_output=True, text=True, env=env(VIRTUAL_ENV=str(target / ".venv"), **extra))
     assert "psix" in plain.stdout  # without pep660-static: psix cannot be resolved
     # pyright runs the environment's interpreter in isolated mode, which writes the bytecode of its .pth
@@ -342,7 +342,7 @@ def ruff_project(tmp_path: Path) -> Path:
     """A project whose package `mylib` is in lib/ (not a ruff source root), installed editable, plus an editable
     dependency `pmine` worked on outside the project and an editable checkout inside the project's .venv."""
     proj = files(tmp_path / "proj", {"pyproject.toml": "[project]\nname = 'mylib'\nversion = '0'\n",
-                                     "lib/__init__.py": "def f() -> None: ...\n", "app.py": SORTED})  # fmt: skip
+                                     "lib/__init__.py": "def f() -> None: ...\n", "app.py": SORTED})
     sp = venv(proj / ".venv")
     dep = files(tmp_path / "elsewhere", {"pmine/__init__.py": ""})
     vcs = files(proj / ".venv/src/pvcs", {"pvcs/__init__.py": ""})
@@ -371,7 +371,7 @@ def test_ruff_sorts_as_with_the_setting_written_by_hand(ruff_project: Path) -> N
     by_hand = ruff([str(TOOLS / "ruff"), "check", "--config", 'lint.isort.known-first-party = ["mylib"]'], ruff_project)
     (ruff_project / "app.py").write_text(SORTED)
     through = ruff([sys.executable, "-m", "pep660_static", "run", "--python", str(ruff_project / ".venv"), "--",
-                    str(TOOLS / "ruff"), "check"], ruff_project)  # fmt: skip
+                    str(TOOLS / "ruff"), "check"], ruff_project)
     assert through == by_hand == SORTED  # pmine, edited elsewhere, stays with the third-party packages
 
 
@@ -379,7 +379,7 @@ def test_ruff_sorts_as_with_the_setting_written_by_hand(ruff_project: Path) -> N
 def test_ruff_keeps_the_project_settings(ruff_project: Path) -> None:
     pyproject = ruff_project / "pyproject.toml"
     pyproject.write_text(pyproject.read_text() + '[tool.ruff.lint.isort]\nknown-first-party = ["other*"]\n'
-                         'known-third-party = ["pmine"]\n')  # fmt: skip
+                         'known-third-party = ["pmine"]\n')
     cmd = [str(TOOLS / "ruff"), "check", str(ruff_project / "app.py")]
     python = outside.find_python(str(ruff_project / ".venv"))
     old = os.getcwd()
@@ -390,7 +390,7 @@ def test_ruff_keeps_the_project_settings(ruff_project: Path) -> None:
         os.chdir(old)
     assert config == 'lint.isort.known-first-party = ["other*", "mylib"]'
     out = cli("path", "--for", "ruff", "--python", str(ruff_project / ".venv"), cwd=ruff_project,
-              PATH=f"{TOOLS}{os.pathsep}{os.environ['PATH']}")  # fmt: skip
+              PATH=f"{TOOLS}{os.pathsep}{os.environ['PATH']}")
     assert out.stdout.strip() == config, out.stderr
 
 
@@ -411,7 +411,7 @@ def test_ruff_nothing_to_add_prints_nothing(ruff_project: Path) -> None:
 @tools
 def test_ruff_read_is_the_command_given(ruff_project: Path) -> None:
     out = cli("path", "--for", "ruff", "--python", str(ruff_project / ".venv"), "--", str(TOOLS / "ruff"), "check",
-              cwd=ruff_project, PATH=os.path.dirname(sys.executable))  # fmt: skip  # no ruff on PATH
+              cwd=ruff_project, PATH=os.path.dirname(sys.executable))  # no ruff on PATH
     assert (out.returncode, out.stdout.strip()) == (0, 'lint.isort.known-first-party = ["mylib"]'), out.stderr
 
 
@@ -444,3 +444,22 @@ def test_ruff_keeps_settings_given_on_the_command_line(ruff_project: Path, monke
 def test_ruff_format_and_other_tools_unchanged(ruff_project: Path) -> None:
     python = outside.find_python(str(ruff_project / ".venv"))
     assert outside.command(["ruff", "format", "app.py"], python)[0] == ["ruff", "format", "app.py"]
+
+
+def test_pyright_run_from_above_the_project_gets_its_real_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = files(tmp_path / "ws", {"lib/setup.py": "", "lib/mlib/__init__.py": "", "lib/tests/__init__.py": "",
+                                 "app/x.py": ""})
+    setuptools(venv(ws / "app/.venv"), "mlib", {"mlib": f"{ws}/lib/mlib"})
+    python = outside.find_python(str(ws / "app/.venv"))
+    lib = str(ws / "lib")  # mlib next to a tests/ package: a link, except for pyright run from above it
+    assert lib not in outside.folders(python)
+    dirs = outside.folders(python, str(ws))
+    main = next(d for d in dirs if d.endswith(os.path.join("_pep660_static", "main")))
+    assert dirs.index(lib) == dirs.index(main) - 1  # before the link: pyright keeps the first
+    assert lib not in outside.folders(python, str(ws / "app"))  # run from elsewhere: never
+    monkeypatch.chdir(ws)
+    for tool, given in (("pyright", True), ("basedpyright", True), ("mypy", False), ("ty", False)):
+        cmd, e = outside.command([tool, "x.py"], python)
+        assert (lib in e.get("PYTHONPATH", "").split(os.pathsep) or lib in cmd) is given, tool

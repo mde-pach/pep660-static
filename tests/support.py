@@ -31,7 +31,7 @@ def files(root: Path, spec: dict[str, str]) -> Path:
 
 
 def dist(sp: Path, name: str, pth: str | None = None, lines: Sequence[str] = (), metadata: str = "",
-         top_level: list[str] | None = None) -> Path:  # fmt: skip
+         top_level: list[str] | None = None) -> Path:
     """A .dist-info for `name`; with `pth`, a .pth file of `lines` that its RECORD lists."""
     info = sp / f"{name}-0.1.0.dist-info"
     info.mkdir(parents=True)
@@ -194,7 +194,7 @@ install({source!r}, {wheel!r}, {packages!r}, False, False, [])
 
 
 def skbuild(sp: Path, name: str, source: dict[str, str], wheel: dict[str, str], packages: dict[str, list[str]],
-            folder_line: str | None = None, front: bool = True) -> None:  # fmt: skip
+            folder_line: str | None = None, front: bool = True) -> None:
     """scikit-build-core redirect mode: _editable_skbc_<name>.pth (+ optional folder line) and module."""
     module = f"_{name}_editable"
     register = "sys.meta_path.insert(0, finder)" if front else "sys.meta_path.append(finder)"
@@ -423,13 +423,18 @@ def snapshot(root: Path, *skip: Path) -> dict[str, int]:
     return out
 
 
-def check(tmp: Path, names: list[str], stderr_ok: bool = False) -> dict[str, str]:
+def check(tmp: Path, names: list[str], stderr_ok: bool = False, broken: bool = True) -> dict[str, str]:
     """The core assertion of every case: Python's imports are unchanged with pep660-static, nothing is
     written outside site-packages, and both tool views resolve each name to what Python imports.
+    `broken`: without pep660-static, a tool view gets one of the names wrong (the problem the case shows);
+    False for cases tools already get right on their own, which pep660-static must leave right.
     Returns the main overlay's top-level entries (name -> "link" or "folder")."""
     sp = tmp / "sp"
     before = snapshot(tmp, sp, tmp / "cache")
     baseline = probe(sp, names, startup=False)
+    alone = [(view, name) for view in (baseline.path, ty_paths(sp)) for name in names
+             if not same(baseline.mods[name], tool_find(view, name))]
+    assert bool(alone) is broken, ("without pep660-static, tools get these wrong:", alone)
     # second way first, before the first way writes into site-packages: built into a cache folder,
     # given to tools before site-packages (ty --extra-search-path, PYTHONPATH)
     site_before = snapshot(sp)

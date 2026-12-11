@@ -27,7 +27,10 @@ class Editor:
         self._ids = iter(range(1, 1 << 30))
         threading.Thread(target=self._read, args=(self._proc.stdout,), daemon=True).start()
         uri = self.folder.as_uri()
-        capabilities = {"workspace": {"configuration": True}, "textDocument": {"publishDiagnostics": {}}}
+        capabilities = {
+            "workspace": {"configuration": True},
+            "textDocument": {"publishDiagnostics": {}, "declaration": {}},  # as VS Code: go to definition prefers source
+        }
         folders = [{"uri": uri, "name": "w"}]
         init = {"processId": os.getpid(), "rootUri": uri, "workspaceFolders": folders, "capabilities": capabilities}
         self._request("initialize", init)

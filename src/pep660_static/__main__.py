@@ -90,7 +90,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         with open(os.path.join(site, ROOT, ABOVE), encoding="utf-8") as f:
             for line in f.read().splitlines():
-                print(f"folder for an editor opened above it: {line.rpartition(chr(9))[0]}")
+                print(f"folder for an editor opened above it: {line.split(chr(9))[0]}")
     except OSError:
         pass
     problems = discover.scan(site).problems

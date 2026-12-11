@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 ROOT = "_pep660_static"  # link to the current generation; holds the views "main" and "before"
 DATA = "_pep660_static.d"  # state file, lock, generations
 STATE = os.path.join(DATA, "state")
-ABOVE = "above"  # in a generation: "folder<TAB>its other names", for an editor opened above that folder
+ABOVE = "above"  # in a generation: "folder<TAB>its other names<TAB>its keys in main", for an editor opened above
 QUESTION = "orig_sys_path"  # in the one-liner pyright (and Pylance, basedpyright) runs to read sys.path
 SCAN_LIMIT = 20000  # folders looked at under an editor's folder; beyond, a name is assumed found
 SKIP = ("node_modules", "__pycache__", "site-packages")
@@ -115,31 +115,60 @@ def _expose(sitedir: str) -> None:
         if shown not in sys.path:
             sys.path.append(shown)
     if any(QUESTION in a for a in getattr(sys, "orig_argv", ())):  # this process only answers pyright
-        for folder in above(root, os.getcwd()):
-            shown = folder.rstrip(os.sep) + os.sep
-            _shown.add(shown)
-            sys.path_importer_cache[shown] = _HIDDEN
-            if shown not in sys.path:
-                sys.path.insert(sys.path.index(main) if main in sys.path else len(sys.path), shown)
+        _answer_editor(sitedir, root, main)
+
+
+def _answer_editor(sitedir: str, root: str, main: str) -> None:
+    """sys.path for pyright, which runs Python from the folder an editor has open: before the links, the real
+    folders it may see, and stub files leading to the real files where it may not (see editor_view, forward)."""
+    opened = os.getcwd()
+    real, forwarded = editor_view(root, opened)
+    for folder in real:
+        shown = folder.rstrip(os.sep) + os.sep
+        _shown.add(shown)
+        sys.path_importer_cache[shown] = _HIDDEN
+        if shown not in sys.path:
+            sys.path.insert(sys.path.index(main) if main in sys.path else len(sys.path), shown)
+    if forwarded:
+        try:
+            from pep660_static import forward
+
+            stubs = forward.stubs(sitedir, forwarded)
+        except Exception:
+            _report()
+            return
+        for folder in stubs:
+            _shown.add(folder)
+            sys.path_importer_cache[folder] = _HIDDEN
+            if folder not in sys.path:
+                sys.path.insert(sys.path.index(main) if main in sys.path else len(sys.path), folder)
 
 
 def above(root: str, opened: str) -> list[str]:
-    """The real folders to give pyright, before the links, when an editor has `opened` open.
+    """The real folders to give pyright, before the links, when an editor has `opened` open (see editor_view)."""
+    return editor_view(root, opened)[0]
+
+
+def editor_view(root: str, opened: str) -> tuple[list[str], list[tuple[str, list[str]]]]:
+    """For an editor with `opened` open, the folders refused only for a package beside the editable code
+    (tests/) that sit below it: those to give pyright as they are, and those to reach through forwarding
+    modules, with the overlay keys they provide.
 
     Pyright reads sys.path by running Python from the folder an editor has open. Opened above a project whose
     folder also holds a package such as tests/, it finds the project's package through the link and shows its
     site-packages path (its own fallback, the folders above the importing file, only runs when nothing is
-    found). It gets the real folder when none of that folder's other names exists anywhere in the opened
-    folder: pyright keeps one answer per name, so a `tests` found there would be every file's `tests`."""
+    found). The real folder is given when none of its other names exists anywhere in the opened folder:
+    pyright keeps one answer per name, so a `tests` found there would be every file's `tests`. Otherwise
+    forwarding modules lead pyright to the real files without the folder's other names."""
     try:
         with open(os.path.join(root, ABOVE), encoding="utf-8") as f:
             lines = f.read().splitlines()
     except OSError:
-        return []
+        return [], []
     opened = os.path.realpath(opened)
-    out = []
+    real_folders, forwarded = [], []
     for line in lines:
-        folder, _, names = line.rpartition("\t")
+        folder, names, keys = (line.split("\t") + [""])[:3]
         real = os.path.realpath(folder)
         try:
             if real == opened or os.path.commonpath([opened, real]) != opened:
@@ -147,8 +176,10 @@ def above(root: str, opened: str) -> list[str]:
         except ValueError:  # another drive
             continue
         if not _found_under(opened, real, set(names.split())):
-            out.append(folder)
-    return out
+            real_folders.append(folder)
+        elif keys:
+            forwarded.append((folder, keys.split()))
+    return real_folders, forwarded
 
 
 def _found_under(top: str, skip: str, names: set[str]) -> bool:

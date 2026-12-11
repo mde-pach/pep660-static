@@ -64,7 +64,8 @@ def refresh(sitedir: str, force: bool = False, home: str | None = None,
         os.mkdir(generation)
         _write(overlay.main, os.path.join(generation, "main"), scan.watched)
         links.write(os.path.join(generation, FOLDERS), "".join(f + "\n" for f in overlay.folders))
-        links.write(os.path.join(generation, ABOVE), "".join(f"{f}\t{' '.join(n)}\n" for f, n in overlay.above.items()))
+        above = "".join(f"{f}\t{' '.join(o)}\t{' '.join(k)}\n" for f, (o, k) in overlay.above.items())
+        links.write(os.path.join(generation, ABOVE), above)
         if overlay.before:
             _write(overlay.before, os.path.join(generation, "before"), scan.watched)
         root = os.path.join(home, ROOT)

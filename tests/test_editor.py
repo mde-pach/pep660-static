@@ -6,8 +6,10 @@ Every case is asked twice: with the editable installs alone (`plain`, the proble
 wrong there, or says that nothing is) and with pep660-static (`fixed`).
 
 The reference is Python and Pylance's own editable-install support (Python 3.13+): every name resolves to
-what Python would import for that file, and Cmd-click opens the real file. pep660-static gives the real
-file whenever showing the package's folder changes no other name; otherwise a link to the same file.
+what Python would import for that file, and Cmd-click opens the real file. pep660-static gives the package's
+real folder whenever that changes no other name; otherwise stub files leading to the real files, before the
+links (Cmd-click on a name opens the real file, on a module name the link), and the links alone when no
+import can reach the real files (a folder on the way that is not a Python name).
 
 Skipped without the tools of the integration tests (tests/integration/.tools)."""
 
@@ -172,8 +174,7 @@ def test_opened_above_projects_sharing_tests_keeps_each_tests_its_own(tmp_path: 
         "app/main.py": ["line 4: " + WRONG.format(3)],
     }
     assert not any(p.startswith(("proj_one", "proj_two")) for p in bare)  # the app's own tests, as Python
-    for found in (one, app):  # the link: the real folder would change what `tests` is elsewhere
-        assert found.startswith(".venv/") and ws.real(ws.root, found) == str(ws.root / "proj_one/pkg_one/__init__.py")
+    assert one == app == "proj_one/pkg_one/__init__.py"  # through the stub files: the folder would change `tests`
 
 
 def test_opened_above_a_root_tests_folder_keeps_it(tmp_path: Path, wheel: Path, server: Path) -> None:
@@ -188,4 +189,104 @@ def test_opened_above_a_root_tests_folder_keeps_it(tmp_path: Path, wheel: Path, 
         fixed = errors(ed.problems("scripts/run.py", "mylib/tests/test_core.py"))
         (found,) = ed.definition("mylib/tests/test_core.py", 1, "greet_mylib")
     assert fixed == {"scripts/run.py": ["line 4: " + WRONG.format(4)], "mylib/tests/test_core.py": []}
-    assert found.startswith(".venv/") and ws.real(ws.root, found) == str(ws.root / "mylib/mylib/__init__.py")
+    assert found == "mylib/mylib/__init__.py"  # through the stub files: the folder would change `tests`
+
+
+def clash(folder: str, pkg: str) -> dict[str, str]:
+    """Project `folder` (package `pkg` with modules, private names, a sub-package, unannotated code, tests/
+    using its own helpers) opened above, next to another project with its own tests/ and an app."""
+    spec = lib(folder, pkg, {
+        "utils.py": "def own_helper() -> None: ...\n",
+        "test_core.py": f"from tests.utils import own_helper\nfrom {pkg} import greet\n\ngreet(1)\n",
+    })
+    spec[f"{folder}/{pkg}/__init__.py"] = "from .core import Greeter, greet\n"
+    spec[f"{folder}/{pkg}/core.py"] = (
+        "def greet(name: str) -> str:\n    return name\n\n\n"
+        "def _hidden() -> int:\n    return 1\n\n\n"
+        "def untyped(n):\n    return [n]\n\n\n"
+        "class Greeter:\n    def say(self, name: str) -> str:\n        return name\n"
+    )
+    spec[f"{folder}/{pkg}/sub/__init__.py"] = ""
+    spec[f"{folder}/{pkg}/sub/deep.py"] = "def deep() -> int:\n    return 1\n"
+    spec["other/tests/helpers.py"] = "def other_helper() -> None: ...\n"
+    spec["other/use.py"] = "from tests import helpers\nfrom tests.helpers import other_helper\n\nhelpers.other_helper()\n"
+    spec["app/main.py"] = (
+        f"from {pkg} import Greeter, greet\n"  # 1
+        f"from {pkg}.core import _hidden, untyped\n"  # 2
+        f"from {pkg}.sub.deep import deep\n"  # 3
+        f"from {pkg} import core\n"  # 4: a name of the package (its __init__ imports .core)
+        f"import {pkg}.sub.deep\n"  # 5: a module only
+        "greet(2)\n"  # 6
+        "Greeter().say(3)\n"  # 7
+        "a: str = untyped(1)\n"  # 8: its type is inferred from the real code
+        "b: str = _hidden()\n"  # 9
+        "c: str = deep()\n"  # 10
+        "d: int = core.greet('x')\n"  # 11
+    )
+    return spec
+
+
+CLASH_FILES = ["app/main.py", "other/use.py"]
+
+
+def test_opened_above_with_another_tests_opens_the_real_file(tmp_path: Path, wheel: Path, server: Path) -> None:
+    spec = clash("mylib", "mylib")
+    test = "mylib/tests/test_core.py"
+    ws = workspace(tmp_path, wheel, spec, {"mylib": "mylib"})
+    with Editor(server, ws.root, ws.plain, env()) as ed:
+        plain = errors(ed.problems(*CLASH_FILES))
+        assert ed.definition("app/main.py", 1, "greet") == []
+    assert 'line 1: "Greeter" is unknown import symbol' in plain["app/main.py"]  # the project folder, empty
+    with Editor(server, ws.root, ws.fixed, env()) as ed:
+        fixed = errors(ed.problems(*CLASH_FILES, test))
+        names = {w: ed.definition("app/main.py", line, w) for line, w in
+                 ((1, "greet"), (1, "Greeter"), (2, "_hidden"), (2, "untyped"), (3, "deep"))}
+        in_tests = ed.definition(test, 2, "greet"), ed.definition(test, 1, "own_helper")
+        elsewhere = ed.definition("other/use.py", 1, "helpers"), ed.definition("other/use.py", 2, "other_helper")
+        bound, (module,) = ed.definition("app/main.py", 4, "core"), ed.definition("app/main.py", 5, "deep")
+    core = ["mylib/mylib/core.py"]
+    assert names == {"greet": core, "Greeter": core, "_hidden": core, "untyped": core, "deep": ["mylib/mylib/sub/deep.py"]}
+    assert in_tests == (core, ["mylib/tests/utils.py"])
+    assert elsewhere == (["other/tests/helpers.py"], ["other/tests/helpers.py"])  # each tests/ its own
+    assert bound == core
+    assert module.startswith(".venv/") and ws.real(ws.root, module) == str(ws.root / "mylib/mylib/sub/deep.py")
+    assert fixed == {
+        "app/main.py": [
+            "line 6: " + WRONG.format(2),
+            "line 7: " + WRONG.format(3),
+            'line 8: Type "list[int]" is not assignable to declared type "str"',
+            'line 9: Type "int" is not assignable to declared type "str"',
+            'line 10: Type "int" is not assignable to declared type "str"',
+            'line 11: Type "str" is not assignable to declared type "int"',
+        ],
+        "other/use.py": [],
+        test: ["line 4: " + WRONG.format(1)],
+    }
+
+
+def test_python_never_sees_the_stub_files(tmp_path: Path, wheel: Path) -> None:
+    ws = workspace(tmp_path, wheel, clash("mylib", "mylib"), {"mylib": "mylib"})
+    ask = "import sys; orig_sys_path = 0; print([p for p in sys.path if 'fwd-' in p])"  # as pyright asks
+    seen = subprocess.run([str(ws.fixed), "-c", ask], cwd=ws.root, capture_output=True, text=True, env=env(), check=True)
+    (stubs,) = eval(seen.stdout)
+    assert ".venv" in stubs and (Path(stubs) / "mylib/core.pyi").is_file()  # in site-packages, nowhere else
+    run = "import sys, mylib.core; print(mylib.core.__file__, [p for p in sys.path if 'fwd-' in p])"
+    python = subprocess.run([str(ws.fixed), "-c", run], cwd=ws.root, capture_output=True, text=True, env=env(), check=True)
+    assert python.stdout.split() == [str(ws.root / "mylib/mylib/core.py"), "[]"]
+
+
+def test_opened_above_a_folder_that_is_not_a_python_name_keeps_the_link(
+    tmp_path: Path, wheel: Path, server: Path
+) -> None:
+    """No relative import can go down into my-lib/: the links alone, as before (each tests/ still its own)."""
+    ws = workspace(tmp_path, wheel, clash("my-lib", "mylib"), {"mylib": "my-lib"})
+    with Editor(server, ws.root, ws.plain, env()) as ed:
+        plain = errors(ed.problems(*CLASH_FILES))
+    assert plain["app/main.py"][0] == 'line 1: Import "mylib" could not be resolved'
+    with Editor(server, ws.root, ws.fixed, env()) as ed:
+        fixed = errors(ed.problems(*CLASH_FILES))
+        (found,) = ed.definition("app/main.py", 1, "greet")
+        elsewhere = ed.definition("other/use.py", 1, "helpers")
+    assert found.startswith(".venv/") and ws.real(ws.root, found) == str(ws.root / "my-lib/mylib/core.py")
+    assert elsewhere == ["other/tests/helpers.py"]
+    assert fixed["other/use.py"] == [] and len(fixed["app/main.py"]) == 6

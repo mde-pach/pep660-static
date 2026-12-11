@@ -26,11 +26,14 @@ your sources are. Type checkers never run code, so they report your package as m
 pep660-static reads those hooks without running them and shows type checkers your package as if it
 were installed normally. What Python imports does not change.
 
-In your editor, go to definition and find references open your own files. One exception: in a
-project whose package sits next to a `tests/` folder with an `__init__.py`, opened in the editor from a
-folder above it (a monorepo, say) that also has another `tests` somewhere, they open the same file
-through a link in the environment. Showing the real one there would make the editor read the wrong
-`tests` in the other place.
+In your editor, go to definition and find references open your own files. When a project's package
+sits next to a `tests/` folder with an `__init__.py`, and the editor is opened on a folder above it (a
+monorepo, say) that also has another `tests` somewhere, giving the editor the project folder would make
+it read the wrong `tests` in the other place. There, Pyright and Pylance get small stub files, kept in
+the environment, that import the real ones: go to definition on a name still opens your file, while
+go to definition on a module name, and a module added while the editor runs, goes through a link in the
+environment to the same file (until the language server restarts). If a folder on the way to the
+project is not a valid Python name (`my-lib/`), the link alone is used.
 
 ## Installation
 

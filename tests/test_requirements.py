@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from support import SRC, env, files, overlay, probe, setuptools, tool_find, ty_paths
 
-from pep660_static import _startup, build, links
+from pep660_static import _startup, build, forward, links
 from pep660_static.__main__ import main
 
 
@@ -337,6 +337,74 @@ def test_too_large_an_editor_folder_keeps_the_link(tmp_path: Path, monkeypatch: 
     root, home = opened_above(tmp_path)
     monkeypatch.setattr(_startup, "SCAN_LIMIT", 1)  # the folder itself, then app/: one too many
     assert _startup.above(home, str(root)) == []
+
+
+def test_stub_files_when_one_of_its_names_is_found_in_the_editor_folder(tmp_path: Path) -> None:
+    root, home = opened_above(tmp_path)
+    files(root, {"app/tests/helpers.py": ""})
+    assert _startup.editor_view(home, str(root)) == ([], [(str(root / "mylib"), ["mylib"])])
+    assert _startup.editor_view(home, str(root / "app")) == ([], [])  # elsewhere: never
+
+
+def landing(stub: Path, line: str) -> Path:
+    """Where the relative import `from <dots><names> import ...` of `stub` goes."""
+    route = line.split()[1]
+    dots = len(route) - len(route.lstrip("."))
+    return stub.parents[dots - 1].joinpath(*route[dots:].split("."))
+
+
+def test_stub_files_import_everything_from_the_real_files(tmp_path: Path) -> None:
+    real = files(tmp_path / "ws/mylib", {
+        "mylib/__init__.py": "from .core import greet\n",
+        "mylib/core.py": textwrap.dedent("""\
+            import os
+            from typing import Any as _Any
+            def greet() -> None: ...
+            def _private() -> None: ...
+            _CONST = 1
+            if os.name == "nt":
+                def windows() -> None: ...
+            """),
+        "mylib/listed.py": "__all__ = ['shown']\ndef shown() -> None: ...\ndef unlisted() -> None: ...\n",
+        "mylib/sub/deep.py": "",
+        "mylib/py.typed": "",
+        "mylib/not-a-module/x.py": "",
+    })
+    sp = tmp_path / "venv/site-packages"
+    sp.mkdir(parents=True)
+    (folder,) = forward.stubs(str(sp), [(str(real), ["mylib"])])
+    stubs = Path(folder)
+    assert stubs.is_relative_to(sp)
+    made = sorted(str(p.relative_to(stubs)) for p in stubs.rglob("*") if p.is_file())
+    assert made == ["mylib/__init__.pyi", "mylib/core.pyi", "mylib/listed.pyi", "mylib/py.typed", "mylib/sub/deep.pyi"]
+    core = (stubs / "mylib/core.pyi").read_text().splitlines()
+    assert [line.split(" import ")[1] for line in core] == ["*", "_Any as _Any, _private as _private, _CONST as _CONST"]
+    assert (stubs / "mylib/listed.pyi").read_text().splitlines()[1].split(" import ")[1] == "__all__ as __all__, unlisted as unlisted"
+    for stub, module in (("mylib/core.pyi", "mylib/core"), ("mylib/__init__.pyi", "mylib"), ("mylib/sub/deep.pyi", "mylib/sub/deep")):
+        first = (stubs / stub).read_text().splitlines()[0]
+        assert landing(stubs / stub, first) == real / module, stub
+    assert forward.stubs(str(sp), [(str(real), ["mylib"])]) == [folder]  # unchanged: the same folder
+    files(real, {"mylib/core.py": "def _other() -> None: ...\n"})
+    (again,) = forward.stubs(str(sp), [(str(real), ["mylib"])])
+    assert again != folder and Path(folder).is_dir()  # kept a week: a language server may still read it
+
+
+def test_no_stub_files_when_a_folder_on_the_way_is_not_a_python_name(tmp_path: Path) -> None:
+    real = files(tmp_path / "ws/my-lib", {"mylib/__init__.py": ""})
+    sp = tmp_path / "venv/site-packages"
+    sp.mkdir(parents=True)
+    assert forward.stubs(str(sp), [(str(real), ["mylib"])]) == []  # `from ..my-lib.mylib` is no Python
+
+
+def test_stub_files_nobody_asked_for_are_removed_after_a_week(tmp_path: Path) -> None:
+    real = files(tmp_path / "ws/mylib", {"mylib/__init__.py": ""})
+    sp = tmp_path / "sp"
+    sp.mkdir()
+    (old,) = forward.stubs(str(sp), [(str(real), ["mylib"])])
+    os.utime(old, (0, 0))
+    files(real, {"mylib/__init__.py": "def _changed() -> None: ...\n"})  # public names need no new stubs
+    (new,) = forward.stubs(str(sp), [(str(real), ["mylib"])])
+    assert not os.path.exists(old) and os.path.isdir(new)
 
 
 SYS_PATH = "import json, sys; print(json.dumps(sys.path))"

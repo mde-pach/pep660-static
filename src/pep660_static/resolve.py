@@ -33,8 +33,9 @@ class Overlay:
     main: dict[str, Tree]  # after site-packages: for every tool
     before: dict[str, Tree]  # before site-packages: for tools that run Python, where site-packages must lose
     folders: list[str] = field(default_factory=list)  # real folders given as they are, after main
-    # real folders given only to an editor opened above them, where none of these other names is found
-    above: dict[str, list[str]] = field(default_factory=dict)
+    # folders refused only for a regular package beside the editable code (tests/): their other names, and the
+    # overlay keys they provide (for an editor opened above them, see _startup.above)
+    above: dict[str, tuple[list[str], list[str]]] = field(default_factory=dict)
 
 
 _names: dict[str, frozenset[str]] = {}  # folder listings of the current plan()
@@ -281,7 +282,7 @@ def _real_folders(scan: Scan, overlay: Overlay, homes: dict[str, str]) -> None:
         if others & taken:
             continue  # keep the links
         if any(_regular(os.path.join(folder, n), scan.suffixes) for n in others):
-            overlay.above[folder] = sorted(others)
+            overlay.above[folder] = (sorted(others), sorted(keys))
             continue  # keep the links
         for key in keys:
             del overlay.main[key]

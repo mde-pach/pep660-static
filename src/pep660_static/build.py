@@ -24,9 +24,14 @@ def _write(tree: Tree, dest: str, watched: set[str]) -> None:
             _write(sub, os.path.join(dest, name), watched)
 
 
-def refresh(sitedir: str, force: bool = False, home: str | None = None,
-            suffixes: tuple[str, ...] = discover.SUFFIXES, stdlib: frozenset[str] = discover.STDLIB,
-            wait: float = 0.0) -> bool:  # fmt: skip
+def refresh(
+    sitedir: str,
+    force: bool = False,
+    home: str | None = None,
+    suffixes: tuple[str, ...] = discover.SUFFIXES,
+    stdlib: frozenset[str] = discover.STDLIB,
+    wait: float = 0.0,
+) -> bool:
     """Rebuild the overlay of `sitedir` if stale (or `force`), in `home` (default: `sitedir` itself; else a
     cache folder, and no .pth file). False when another process is still rebuilding after `wait` seconds: keep
     the previous result. With a wait, a rebuild by another process that ends in time is used as it is."""

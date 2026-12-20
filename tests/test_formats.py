@@ -11,24 +11,56 @@ from pep660_static import discover
 
 
 def test_setuptools_lenient(tmp_path: Path) -> None:
-    repo = files(tmp_path / "repo", {
-        "psix/__init__.py": "", "psix/mod.py": "", "psix/sub/__init__.py": "",
-        "code/impl/__init__.py": "", "code/impl/inner.py": "",
-        "solo.py": "",
-        "lib/acme/a.py": "", "plugins/acme/b.py": "",
-        "x/__init__.py": "", "x/m.py": "",
-        "tests/__init__.py": "", "tests/helpers.py": "",
-    })  # fmt: skip
+    repo = files(
+        tmp_path / "repo",
+        {
+            "psix/__init__.py": "",
+            "psix/mod.py": "",
+            "psix/sub/__init__.py": "",
+            "code/impl/__init__.py": "",
+            "code/impl/inner.py": "",
+            "solo.py": "",
+            "lib/acme/a.py": "",
+            "plugins/acme/b.py": "",
+            "x/__init__.py": "",
+            "x/m.py": "",
+            "tests/__init__.py": "",
+            "tests/helpers.py": "",
+        },
+    )
     sp = tmp_path / "sp"
     sp.mkdir()
     r = str(repo)
     setuptools(
-        sp, "psix",
-        {"psix": f"{r}/psix", "pthree": f"{r}/code/impl", "solo": f"{r}/solo", "org.my.x": f"{r}/x", "ghost": f"{r}/none"},
+        sp,
+        "psix",
+        {
+            "psix": f"{r}/psix",
+            "pthree": f"{r}/code/impl",
+            "solo": f"{r}/solo",
+            "org.my.x": f"{r}/x",
+            "ghost": f"{r}/none",
+        },
         {"acme": [f"{r}/lib/acme", f"{r}/plugins/acme"], "org": [], "org.my": []},
-    )  # fmt: skip
-    names = ["psix", "psix.mod", "psix.sub", "pthree", "pthree.inner", "solo", "acme", "acme.a", "acme.b",
-             "org", "org.my", "org.my.x", "org.my.x.m", "ghost", "tests", "tests.helpers"]  # fmt: skip
+    )
+    names = [
+        "psix",
+        "psix.mod",
+        "psix.sub",
+        "pthree",
+        "pthree.inner",
+        "solo",
+        "acme",
+        "acme.a",
+        "acme.b",
+        "org",
+        "org.my",
+        "org.my.x",
+        "org.my.x.m",
+        "ghost",
+        "tests",
+        "tests.helpers",
+    ]
     shown = check(tmp_path, names)
     assert shown == {"psix": "link", "pthree": "link", "solo.py": "link", "acme": "folder", "org": "folder"}
     # a mapped path created later shows at the next start
@@ -71,26 +103,46 @@ def test_scikit_build_core(tmp_path: Path) -> None:
     files(sp, {native: ""})
     src = f"{repo}/src/pskg"
     skbuild(
-        sp, "pskg",
+        sp,
+        "pskg",
         {"pskg": f"{src}/__init__.py", "pskg.core": f"{src}/core.py"},
         {"pskg.gen": "pskg/gen.py", "pskg._native": native, "pskg.fast": f"pskg/_slow{SO}"},
-        {"pskg": [src, "pskg"]}, folder_line=f"{repo}/gen-folder",
-    )  # fmt: skip
+        {"pskg": [src, "pskg"]},
+        folder_line=f"{repo}/gen-folder",
+    )
     files(sp, {f"pskg/_slow{SO}": ""})
     files(repo, {"gen-folder/pskg_helper.py": ""})
     shown = check(tmp_path, ["pskg", "pskg.core", "pskg.gen", "pskg.extra", "pskg._native", "pskg.fast", "pskg_helper"])
     assert shown == {"pskg": "folder"}
     entries = sorted(os.listdir(sp / "_pep660_static/main/pskg"))
-    assert entries == sorted(["__init__.py", "core.py", "extra.py", "gen.py", f"_native{SO}", f"fast{SO}",
-                              f"_slow{SO}", "_impl.cpython-312-darwin.so"])  # fmt: skip
+    assert entries == sorted(
+        [
+            "__init__.py",
+            "core.py",
+            "extra.py",
+            "gen.py",
+            f"_native{SO}",
+            f"fast{SO}",
+            f"_slow{SO}",
+            "_impl.cpython-312-darwin.so",
+        ]
+    )
 
 
 SO = next(s for s in __import__("importlib.machinery").machinery.EXTENSION_SUFFIXES if s.count(".") > 1)
 
 
 def test_meson_python(tmp_path: Path) -> None:
-    repo = files(tmp_path / "repo", {"src/pmeson/__init__.py": "", "src/pmeson/core.py": "", "src/pmeson/py.typed": "",
-                                     "src/pmeson/data/__init__.py": "", "src/pmeson/data/x.py": ""})  # fmt: skip
+    repo = files(
+        tmp_path / "repo",
+        {
+            "src/pmeson/__init__.py": "",
+            "src/pmeson/core.py": "",
+            "src/pmeson/py.typed": "",
+            "src/pmeson/data/__init__.py": "",
+            "src/pmeson/data/x.py": "",
+        },
+    )
     build = tmp_path / "repo/build/cp312"
     files(build, {f"_fast{SO}": ""})
     sp = tmp_path / "sp"
@@ -99,20 +151,33 @@ def test_meson_python(tmp_path: Path) -> None:
     names = ["pmeson", "pmeson.core", "pmeson._fast", "pmeson.data", "pmeson.data.x"]
     assert check(tmp_path, names) == {}  # before the first build there is no plan: nothing shown
     src = f"{repo}/src/pmeson"
-    meson_plan(build, {
-        "sources": {f"{src}/__init__.py": {"destination": "{py_purelib}/pmeson/__init__.py"},
-                    f"{src}/core.py": {"destination": "{py_purelib}/pmeson/core.py"},
-                    f"{src}/py.typed": {"destination": "{py_purelib}/pmeson/py.typed"},
-                    f"{src}/core.py ": {"destination": "{datadir}/elsewhere.py"}},
-        "targets": {f"{build}/_fast{SO}": {"destination": f"{{py_platlib}}/pmeson/_fast{SO}"}},
-        "install_subdirs": {f"{src}/data": {"destination": "{py_purelib}/pmeson/data"}},
-    })  # fmt: skip
+    meson_plan(
+        build,
+        {
+            "sources": {
+                f"{src}/__init__.py": {"destination": "{py_purelib}/pmeson/__init__.py"},
+                f"{src}/core.py": {"destination": "{py_purelib}/pmeson/core.py"},
+                f"{src}/py.typed": {"destination": "{py_purelib}/pmeson/py.typed"},
+                f"{src}/core.py ": {"destination": "{datadir}/elsewhere.py"},
+            },
+            "targets": {f"{build}/_fast{SO}": {"destination": f"{{py_platlib}}/pmeson/_fast{SO}"}},
+            "install_subdirs": {f"{src}/data": {"destination": "{py_purelib}/pmeson/data"}},
+        },
+    )
     assert check(tmp_path, names) == {"pmeson": "folder"}
-    assert sorted(os.listdir(sp / "_pep660_static/main/pmeson")) == ["__init__.py", f"_fast{SO}", "core.py", "data", "py.typed"]
+    assert sorted(os.listdir(sp / "_pep660_static/main/pmeson")) == [
+        "__init__.py",
+        f"_fast{SO}",
+        "core.py",
+        "data",
+        "py.typed",
+    ]
 
 
 def test_maturin_path_line(tmp_path: Path) -> None:
-    repo = files(tmp_path / "repo", {"pyproject.toml": "", "python/pmat/__init__.py": "", f"python/pmat/_native{SO}": ""})
+    repo = files(
+        tmp_path / "repo", {"pyproject.toml": "", "python/pmat/__init__.py": "", f"python/pmat/_native{SO}": ""}
+    )
     sp = tmp_path / "sp"
     sp.mkdir()
     dist(sp, "pmat", "pmat.pth", [f"{repo}/python"])
@@ -124,7 +189,9 @@ def test_path_line_names(tmp_path: Path) -> None:
     root = files(tmp_path / "a", {"pyproject.toml": "", "pa/__init__.py": "", "other/__init__.py": ""})
     top = files(tmp_path / "b", {"setup.py": "", "pb/__init__.py": ""})
     plain = files(tmp_path / "c", {"setup.cfg": "", "my_dist/__init__.py": ""})
-    src = files(tmp_path / "d/src", {"pd/__init__.py": "", "pd2.py": "", "pd-stubs/__init__.pyi": "", "not-a-name/": ""})
+    src = files(
+        tmp_path / "d/src", {"pd/__init__.py": "", "pd2.py": "", "pd-stubs/__init__.pyi": "", "not-a-name/": ""}
+    )
     sp = tmp_path / "sp"
     sp.mkdir()
     a = dist(sp, "pa", "pa.pth", [str(root)], metadata="Import-Name: pa\nImport-Namespace: org.ns; private")
@@ -156,7 +223,9 @@ def test_legacy_develop_egg_link(tmp_path: Path) -> None:
 
 
 def test_redirect_comments_win(tmp_path: Path) -> None:
-    repo = files(tmp_path / "repo", {"real/predir/__init__.py": "", "real/predir/m.py": "", "wrong/predir/__init__.py": ""})
+    repo = files(
+        tmp_path / "repo", {"real/predir/__init__.py": "", "real/predir/m.py": "", "wrong/predir/__init__.py": ""}
+    )
     sp = tmp_path / "sp"
     sp.mkdir()
     setuptools(sp, "predir", {"predir": f"{repo}/real/predir"})
@@ -185,8 +254,13 @@ def test_unknown_hooks(tmp_path: Path) -> None:
     (sp / "coverage.pth").write_text("import _coverage_hook\n")
     s = discover.scan(str(sp))
     assert len(s.problems) == 1 and "_weird_editable" in s.problems[0] and not s.finders
-    status = subprocess.run([sys.executable, "-m", "pep660_static", "status", "--site", str(sp)],
-                            capture_output=True, text=True, env=env(PYTHONPATH=str(SRC)))  # fmt: skip
+    status = subprocess.run(
+        [sys.executable, "-m", "pep660_static", "status", "--site", str(sp)],
+        capture_output=True,
+        text=True,
+        env=env(PYTHONPATH=str(SRC)),
+        check=False,
+    )
     assert status.returncode == 2 and "_weird_editable" in status.stdout
 
 
@@ -217,7 +291,13 @@ def test_scikit_build_core_finder_appended_would_lose_to_generated_folder(tmp_pa
     repo = files(tmp_path / "repo", {"src/pskg/__init__.py": "", "src/pskg/core.py": ""})
     sp = files(tmp_path / "sp", {"pskg/gen.py": ""})
     src = f"{repo}/src/pskg"
-    skbuild(sp, "pskg", {"pskg": f"{src}/__init__.py", "pskg.core": f"{src}/core.py"}, {"pskg.gen": "pskg/gen.py"},
-            {"pskg": [src, "pskg"]}, front=False)  # fmt: skip
+    skbuild(
+        sp,
+        "pskg",
+        {"pskg": f"{src}/__init__.py", "pskg.core": f"{src}/core.py"},
+        {"pskg.gen": "pskg/gen.py"},
+        {"pskg": [src, "pskg"]},
+        front=False,
+    )
     assert check(tmp_path, ["pskg", "pskg.core", "pskg.gen"]) == {"pskg": "folder"}  # a namespace, no __init__
     assert probe(sp, ["pskg"], startup=False).mods["pskg"] == [None, [str(sp / "pskg")]]

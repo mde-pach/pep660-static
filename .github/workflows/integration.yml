@@ -1,0 +1,69 @@
+name: integration
+
+# Every case x installer x checker set of tests/integration, judged against Python and a normal
+# install: about an hour on macOS, so on main and weekly (new releases of Python, installers and
+# build backends), never on pull requests. Pull requests run the unit and README tests in ci.yml.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:  # a new push cancels the run of the previous one
+  group: integration-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_PYTHON_PREFERENCE: only-managed  # Pythons installed by uv: cached with uv's own cache
+  PYRIGHT_PYTHON_CACHE_DIR: ${{ github.workspace }}/tests/integration/.tools/pyright-cache
+
+jobs:
+  integration:
+    name: integration ${{ matrix.os }} ${{ matrix.shard }}/${{ matrix.of }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:  # macOS runners are scarce: one job there (about an hour), 6 slices on Linux
+        include:
+          - {os: ubuntu-latest, shard: 1, of: 6}
+          - {os: ubuntu-latest, shard: 2, of: 6}
+          - {os: ubuntu-latest, shard: 3, of: 6}
+          - {os: ubuntu-latest, shard: 4, of: 6}
+          - {os: ubuntu-latest, shard: 5, of: 6}
+          - {os: ubuntu-latest, shard: 6, of: 6}
+          - {os: macos-latest, shard: 1, of: 1}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          cache-python: true
+          cache-suffix: integration
+          cache-dependency-glob: |
+            pyproject.toml
+            tests/integration/tools.toml
+            tests/integration/cases.py
+      - uses: actions/cache@v6
+        with:
+          path: tests/integration/.tools
+          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tests/integration/tools.toml') }}
+      - name: run
+        run: |
+          git config --global user.name integration
+          git config --global user.email integration@example.invalid
+          uv run --no-project --python 3.13 python tests/integration/run.py --shard ${{ matrix.shard }}/${{ matrix.of }} --jobs 6
+      - name: score
+        run: |
+          uv run --no-project --python 3.13 python tests/integration/score.py > summary.txt || status=$?
+          cat summary.txt >> "$GITHUB_STEP_SUMMARY"
+          sed -n '/Failing checks/,$p' summary.txt
+          exit "${status:-0}"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: integration-${{ matrix.os }}-${{ matrix.shard }}-of-${{ matrix.of }}
+          path: tests/integration/results/

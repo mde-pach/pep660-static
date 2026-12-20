@@ -18,6 +18,7 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
     "Programming Language :: Python :: 3.15",
     "Typing :: Typed",
+    "Operating System :: OS Independent",
 ]
 keywords = ["editable", "pep660", "type-checking", "mypy", "pyright", "ty", "ruff"]
 
@@ -32,6 +33,25 @@ packages = ["src/pep660_static"]
 [tool.hatch.build.targets.wheel.force-include]
 "src/00_pep660_static.pth" = "00_pep660_static.pth"
 "src/00_pep660_static.start" = "00_pep660_static.start"
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.check-wheel-contents]
+# the start-up files sit next to the package on purpose: Python reads them from site-packages
+toplevel = "pep660_static,00_pep660_static.start"
+ignore = "W003"
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint.per-file-ignores]
+# the startup hook runs in every Python start: whatever fails there must never stop Python
+"src/pep660_static/_startup.py" = ["BLE001"]
+# the integration runner records any failure of a case and goes on with the next one
+"tests/integration/run.py" = ["BLE001"]
+
+[tool.ruff.format]
 
 [tool.mypy]
 strict = true

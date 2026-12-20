@@ -1,154 +1,40 @@
-name: CI
-
+name: ci
 on:
-  push:
-    branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: ['main']
+  merge_group:
   workflow_dispatch:
-  # The release runs it before publishing.
   workflow_call:
-  schedule:
-    - cron: "0 4 * * 1"  # weekly: new releases of Python, installers and build backends
+    inputs:
+      pythons:
+        description: JSON list of Python versions to test instead of the classifiers' ones
+        type: string
+        default: ""
 
-permissions:
-  contents: read
+permissions: {}
 
-concurrency:  # a new push cancels the run of the previous one
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
-
-env:
-  UV_PYTHON_PREFERENCE: only-managed  # Pythons installed by uv: cached with uv's own cache
-  PYRIGHT_PYTHON_CACHE_DIR: ${{ github.workspace }}/tests/integration/.tools/pyright-cache
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}-${{ inputs.pythons }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  tests:
-    name: tests ${{ matrix.os }} py${{ matrix.python }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-        python: ["3.11", "3.12", "3.13", "3.14", "3.15"]
-        include:  # macOS runners are few: one job runs every version
-          - os: macos-latest
-            python: "3.11 3.12 3.13 3.14 3.15"
-    steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.2
-        with:
-          cache-python: true
-          cache-suffix: tests-${{ matrix.python }}
-      - name: Python 3.8, a target older than pep660-static's own Python
-        run: uv python install 3.8
-      - name: pytest (symbolic links)
-        shell: bash
-        run: |
-          for v in ${{ matrix.python }}; do
-            echo "::group::Python $v"
-            uv run --isolated --python $v --with pytest -- pytest -q -p no:cacheprovider || status=1
-            echo "::endgroup::"
-          done
-          exit ${status:-0}
-      - name: pytest (as if symbolic links were refused)
-        if: success() || failure()
-        shell: bash
-        env:
-          PEP660_STATIC_LINKS: fallback
-        run: |
-          for v in ${{ matrix.python }}; do
-            echo "::group::Python $v"
-            uv run --isolated --python $v --with pytest -- pytest -q -p no:cacheprovider || status=1
-            echo "::endgroup::"
-          done
-          exit ${status:-0}
+  checks:
+    uses: mde-pach/kixit/.github/workflows/python-checks.yml@1ac0bdc3cf314915d6fa8f7aa11962c90e05f7e3 # v0.2.0
+    permissions: {contents: read}
+    with:
+      pythons: ${{ inputs.pythons }}
 
-  typing:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.2
-        with:
-          cache-python: true
-          cache-suffix: typing
-      - name: mypy --strict
-        run: uv run --isolated --with mypy --with pytest -- mypy
+  build:
+    uses: mde-pach/kixit/.github/workflows/python-build.yml@1ac0bdc3cf314915d6fa8f7aa11962c90e05f7e3 # v0.2.0
+    permissions: {contents: read}
 
-  readme:
-    # every command of the README, run as written, with the newest checkers
-    name: readme ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.2
-        with:
-          cache-python: true
-          cache-suffix: integration
-          cache-dependency-glob: |
-            pyproject.toml
-            tests/integration/tools.toml
-            tests/integration/cases.py
-      - uses: actions/cache@v6
-        with:
-          path: tests/integration/.tools
-          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tests/integration/tools.toml') }}
-      - name: pytest
-        env:
-          PEP660_STATIC_INTEGRATION: "1"
-          PEP660_STATIC_SOURCE: ${{ github.workspace }}  # the commit under test, for the GitHub URL
-        run: uv run --isolated --with pytest -- pytest -q -p no:cacheprovider tests/integration
+  # the check to require on the default branch: it fails when any job above failed
+  report:
+    if: ${{ !cancelled() }}
+    needs: [checks, build]
+    uses: mde-pach/kixit/.github/workflows/python-report.yml@1ac0bdc3cf314915d6fa8f7aa11962c90e05f7e3 # v0.2.0
+    # pull-requests: write is for the report's comment on the PR
+    permissions: {contents: read, actions: read, pull-requests: write}
 
-  integration:
-    # every case x installer x checker set of tests/integration, judged against Python and a normal install
-    if: github.event_name != 'pull_request'
-    name: integration ${{ matrix.os }} ${{ matrix.shard }}/${{ matrix.of }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 180
-    strategy:
-      fail-fast: false
-      matrix:  # macOS runners are scarce: one job there (about an hour), 6 slices on Linux
-        include:
-          - {os: ubuntu-latest, shard: 1, of: 6}
-          - {os: ubuntu-latest, shard: 2, of: 6}
-          - {os: ubuntu-latest, shard: 3, of: 6}
-          - {os: ubuntu-latest, shard: 4, of: 6}
-          - {os: ubuntu-latest, shard: 5, of: 6}
-          - {os: ubuntu-latest, shard: 6, of: 6}
-          - {os: macos-latest, shard: 1, of: 1}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.2
-        with:
-          cache-python: true
-          cache-suffix: integration
-          cache-dependency-glob: |
-            pyproject.toml
-            tests/integration/tools.toml
-            tests/integration/cases.py
-      - uses: actions/cache@v6
-        with:
-          path: tests/integration/.tools
-          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tests/integration/tools.toml') }}
-      - name: run
-        run: |
-          git config --global user.name integration
-          git config --global user.email integration@example.invalid
-          uv run --no-project --python 3.13 python tests/integration/run.py --shard ${{ matrix.shard }}/${{ matrix.of }} --jobs 6
-      - name: score
-        run: |
-          uv run --no-project --python 3.13 python tests/integration/score.py > summary.txt || status=$?
-          cat summary.txt >> "$GITHUB_STEP_SUMMARY"
-          sed -n '/Failing checks/,$p' summary.txt
-          exit ${status:-0}
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: integration-${{ matrix.os }}-${{ matrix.shard }}-of-${{ matrix.of }}
-          path: tests/integration/results/

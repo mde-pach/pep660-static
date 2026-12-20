@@ -26,15 +26,35 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from cases import FIXTURES, Fixture, Frontend
-from env import (HERE, RESULTS, UV, Handover, Json, checker_sets, clean_env, done, ensure_tools, imports,
-                 install_editable, install_normal, listing, make_env, prepare, run_everywhere, sh, tool_versions,
-                 ty_only, write_case)
+from env import (
+    HERE,
+    RESULTS,
+    UV,
+    Handover,
+    Json,
+    checker_sets,
+    clean_env,
+    done,
+    ensure_tools,
+    imports,
+    install_editable,
+    install_normal,
+    listing,
+    make_env,
+    prepare,
+    run_everywhere,
+    sh,
+    tool_versions,
+    ty_only,
+    write_case,
+)
 
 NORMAL_INSTALLERS = ("pip", "uv", "uv-sync", "uv-system", "setup-develop", "pip-vcs", "poetry", "pdm")
 
 
 def changes(before: dict[str, int], after: dict[str, int]) -> list[str]:
     """What changed, leaving out the tests' own traces: the ruff probe folder added and removed in tests/."""
+
     def own(k: str) -> bool:
         return k == "tests" or k.startswith("tests/ruff_probe")
 
@@ -55,17 +75,29 @@ def editable_cell(fx: Fixture, frontend: Frontend, wheel: Path, tool: Path, sets
         row["editable"] = run_everywhere(fx, env, work, Handover(), sets)
 
         site_before, repo_before = listing(env.site), listing(work.repo)
-        q = sh([str(tool), "path", "--python", env.target], work.root,
-               clean_env(PEP660_STATIC_CACHE=str(work.root / "cache")))
+        q = sh(
+            [str(tool), "path", "--python", env.target],
+            work.root,
+            clean_env(PEP660_STATIC_CACHE=str(work.root / "cache")),
+        )
         row["outside_path"] = {"code": q.code, "out": q.out[-2000:], "err": q.err[-1500:]}
         hand = Handover([x for x in q.out.splitlines() if x.strip()], tool)
         row["outside"] = run_everywhere(fx, env, work, hand, sets)
-        row["outside_changed"] = {"site-packages": changes(site_before, listing(env.site)),
-                                  "project": changes(repo_before, listing(work.repo))}
+        row["outside_changed"] = {
+            "site-packages": changes(site_before, listing(env.site)),
+            "project": changes(repo_before, listing(work.repo)),
+        }
         row["imports_outside"] = imports(fx, env, work)
 
-        pip = [UV, "pip", "install", "-q", "--python", str(env.python),
-               *([] if env.is_venv else ["--system", "--break-system-packages"])]
+        pip = [
+            UV,
+            "pip",
+            "install",
+            "-q",
+            "--python",
+            str(env.python),
+            *([] if env.is_venv else ["--system", "--break-system-packages"]),
+        ]
         row["self_install"] = sh([*pip, str(wheel)], work.root).code
         row["inside_cold"] = ty_only(fx, env, work, sets)  # nothing has started Python since
         sh([*pip, "--reinstall-package", "pep660-static", "--compile-bytecode", str(wheel)], work.root)
@@ -124,8 +156,7 @@ def main() -> None:
     tool = tool_env / "bin" / "pep660-static"
 
     i, n = (int(x) for x in a.shard.split("/"))
-    chosen = [fx for k, fx in enumerate(FIXTURES)
-              if k % n == i - 1 and (not a.only or any(s in fx.id for s in a.only))]
+    chosen = [fx for k, fx in enumerate(FIXTURES) if k % n == i - 1 and (not a.only or any(s in fx.id for s in a.only))]
     cells = [(fx, fe) for fx in chosen for fe in fx.frontends]
     normals = [fx for fx in chosen if has_normal(fx)]
     print(f"{len(cells)} editable installs, {len(normals)} normal installs, checker sets {a.sets}", file=sys.stderr)
@@ -137,8 +168,14 @@ def main() -> None:
             print(f"{r['case']:32} {r.get('frontend', 'normal'):13} {r['error'][:160]}", file=sys.stderr)
 
     RESULTS.mkdir(exist_ok=True)
-    meta = {"generated": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "platform": sys.platform, "shard": a.shard,
-            "wheel": wheel.name, "sets": a.sets, "versions": tool_versions(a.sets)}
+    meta = {
+        "generated": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "platform": sys.platform,
+        "shard": a.shard,
+        "wheel": wheel.name,
+        "sets": a.sets,
+        "versions": tool_versions(a.sets),
+    }
     (RESULTS / "raw.json").write_text(json.dumps({"meta": meta, "cells": rows, "normal": normal_rows}, indent=1))
     print(f"wrote {RESULTS / 'raw.json'}", file=sys.stderr)
 

@@ -2,8 +2,8 @@
 
 [![CI](https://github.com/mde-pach/pep660-static/actions/workflows/ci.yml/badge.svg)](https://github.com/mde-pach/pep660-static/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.11%20to%203.15-blue)
-![OS](https://img.shields.io/badge/os-linux%20%7C%20macos%20%7C%20windows-blue)
-![License](https://img.shields.io/badge/license-MIT-blue)
+![OS](https://img.shields.io/badge/os-linux%20%7C%20windows%20%7C%20macos-blue)
+![License](https://img.shields.io/github/license/mde-pach/pep660-static)
 
 ![ty](https://img.shields.io/badge/ty-0.0.41%20to%201.3.0-green)
 ![pyright](https://img.shields.io/badge/pyright-1.1.408%20to%201.1.414-green)

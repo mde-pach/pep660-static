@@ -177,9 +177,13 @@ class View:
             return mod.file
         dirs = mod.dirs
         only = dirs[0]
-        if len(dirs) == 1 and isinstance(only, str) and not self.touched(name, dirs):
-            if mod.file is None or os.path.dirname(mod.file) == only:
-                return only
+        if (
+            len(dirs) == 1
+            and isinstance(only, str)
+            and not self.touched(name, dirs)
+            and (mod.file is None or os.path.dirname(mod.file) == only)
+        ):
+            return only
         out: dict[str, Tree] = {os.path.basename(mod.file): mod.file} if mod.file else {}
         children: list[str] = []
         for folder in dirs:

@@ -2,14 +2,15 @@
 pep660-static: a setuptools project whose package `mypkg` lives in a folder named `lib/`, installed in
 editable mode (setuptools then installs an import hook).
 
-Runs only with PEP660_STATIC_INTEGRATION=1. The README installs from GitHub; PEP660_STATIC_SOURCE
-replaces that URL (CI: the commit under test).
+The README installs from GitHub; the tests install this checkout instead (PEP660_STATIC_SOURCE gives
+another source). The installers and checkers of tools.toml are installed on first use.
 """
 
 import os
 import re
 import shlex
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -18,11 +19,12 @@ from env import INSTALLERS, checker_bin, checker_sets, ensure_tools
 ROOT = Path(__file__).resolve().parents[2]
 README = (ROOT / "README.md").read_text()
 URL = "git+https://github.com/mde-pach/pep660-static"
-SOURCE = os.environ.get("PEP660_STATIC_SOURCE", URL)
+SOURCE = os.environ.get("PEP660_STATIC_SOURCE", str(ROOT))
 NEWEST = next(iter(checker_sets()))
 
-pytestmark = pytest.mark.skipif(not os.environ.get("PEP660_STATIC_INTEGRATION"),
-                                reason="set PEP660_STATIC_INTEGRATION=1 (installs tools and packages)")
+pytestmark = pytest.mark.skipif(
+    sys.platform == "win32", reason="the README's commands are written for a POSIX shell, run on Linux and macOS"
+)
 
 PYPROJECT = """\
 [build-system]
@@ -46,7 +48,7 @@ extend-select = ["I"]
 """
 
 # Sorted as it should be: mypkg is the project's own package, in a group of its own.
-SORTED = 'import os\n\nimport pip\n\nfrom mypkg import f\n\nprint(os, pip, f)\n'
+SORTED = "import os\n\nimport pip\n\nfrom mypkg import f\n\nprint(os, pip, f)\n"
 
 
 def blocks() -> dict[str, list[list[str]]]:
@@ -60,7 +62,7 @@ def blocks() -> dict[str, list[list[str]]]:
             out.setdefault(label, []).append(body)
             inside = False
         elif inside:
-            if (text := line.split("  #")[0].strip()):
+            if text := line.split("  #")[0].strip():
                 body.append(text)
         elif line.strip() and not line.startswith(("```", "|", "!", "[")):
             label = line
@@ -79,11 +81,13 @@ def tools() -> dict[str, str]:
     """PATH with the installers and the newest type checkers, as a user would have them."""
     ensure_tools([NEWEST])
     path = os.pathsep.join([str(INSTALLERS), str(checker_bin(NEWEST)), os.environ["PATH"]])
-    return {k: v for k, v in os.environ.items() if k not in {"VIRTUAL_ENV", "PYTHONPATH"}} | {"PATH": path}
+    # a user's shell: no active environment, and none of the CI's uv settings (UV_LOCKED for its own project)
+    drop = {"VIRTUAL_ENV", "PYTHONPATH", "UV_LOCKED", "UV_FROZEN"}
+    return {k: v for k, v in os.environ.items() if k not in drop} | {"PATH": path}
 
 
 def run(cmd: list[str], cwd: Path, env: dict[str, str], ok: bool = True) -> subprocess.CompletedProcess[str]:
-    p = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=900)
+    p = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=900, check=False)
     if ok:
         assert p.returncode == 0, f"{shlex.join(cmd)} failed:\n{p.stdout}\n{p.stderr}"
     return p
@@ -112,10 +116,12 @@ def checkers(repo: Path, env: dict[str, str]) -> dict[str, str]:
     """Each type checker on app.py, pointed at the project's .venv: its output."""
     py = str(repo / ".venv" / "bin" / "python")
     out = {}
-    for name, cmd in {"ty": ["ty", "check", "--python", str(repo / ".venv"), "app.py"],
-                      "pyright": ["pyright", "--pythonpath", py, "app.py"],
-                      "basedpyright": ["basedpyright", "--pythonpath", py, "app.py"],
-                      "mypy": ["mypy", "--no-incremental", "--python-executable", py, "app.py"]}.items():
+    for name, cmd in {
+        "ty": ["ty", "check", "--python", str(repo / ".venv"), "app.py"],
+        "pyright": ["pyright", "--pythonpath", py, "app.py"],
+        "basedpyright": ["basedpyright", "--pythonpath", py, "app.py"],
+        "mypy": ["mypy", "--no-incremental", "--python-executable", py, "app.py"],
+    }.items():
         p = run(cmd, repo, env, ok=False)
         out[name] = p.stdout + p.stderr
     return out
@@ -135,8 +141,10 @@ def assert_resolved(outputs: dict[str, str]) -> None:
 def test_the_problem_shown_at_the_top(tmp_path: Path, tools: dict[str, str]) -> None:
     repo = project(tmp_path)
     run(["uv", "venv", "-q", ".venv"], repo, tools)
-    env = tools | {"VIRTUAL_ENV": str(repo / ".venv"),
-                   "PATH": os.pathsep.join([str(repo / ".venv" / "bin"), tools["PATH"]])}
+    env = tools | {
+        "VIRTUAL_ENV": str(repo / ".venv"),
+        "PATH": os.pathsep.join([str(repo / ".venv" / "bin"), tools["PATH"]]),
+    }
     run(["uv", "pip", "install", "-q", "pip"], repo, env)
     [block] = BLOCKS["Make packages installed in editable mode visible to type checkers."]
     commands = [line[2:] for line in block if line.startswith("$ ")]
@@ -155,8 +163,9 @@ def editable(tmp: Path, manager: str, env: dict[str, str]) -> tuple[Path, dict[s
     if manager == "poetry":  # poetry's own install of a project ignores the build backend: a path dependency
         repo = tmp / "app"
         repo.mkdir()
-        (repo / "pyproject.toml").write_text('[project]\nname = "app"\nversion = "0"\nrequires-python = ">=3.11"\n'
-                                             '[tool.poetry]\npackage-mode = false\n')
+        (repo / "pyproject.toml").write_text(
+            '[project]\nname = "app"\nversion = "0"\nrequires-python = ">=3.11"\n[tool.poetry]\npackage-mode = false\n'
+        )
         (repo / "app.py").write_text(APP)
         run(["poetry", "add", "--no-interaction", "--editable", str(library(tmp))], repo, env | POETRY)
     else:
@@ -190,8 +199,11 @@ def test_installation(manager: str, tmp_path: Path, tools: dict[str, str]) -> No
 
 def files(folder: Path) -> dict[str, int]:
     """Every file with its modification time; bytecode and the caches mypy and ruff write themselves left out."""
-    return {str(p.relative_to(folder)): p.lstat().st_mtime_ns for p in folder.rglob("*")
-            if not {"__pycache__", ".mypy_cache", ".ruff_cache"} & set(p.parts)}
+    return {
+        str(p.relative_to(folder)): p.lstat().st_mtime_ns
+        for p in folder.rglob("*")
+        if not {"__pycache__", ".mypy_cache", ".ruff_cache"} & set(p.parts)
+    }
 
 
 @pytest.mark.parametrize("installer", ["uv tool install", "pipx install"])
@@ -202,12 +214,19 @@ def test_usage_without_installing_it(installer: str, tmp_path: Path, tools: dict
     assert "I001" in run(["ruff", "check", "probe.py"], repo, tools, ok=False).stdout  # alone, ruff disagrees
     before = files(repo)
     bin_dir = tmp_path / "bin"
-    env = tools | {"UV_TOOL_DIR": str(tmp_path / "uv-tools"), "UV_TOOL_BIN_DIR": str(bin_dir),
-                   "PIPX_HOME": str(tmp_path / "pipx"), "PIPX_BIN_DIR": str(bin_dir),
-                   "PEP660_STATIC_CACHE": str(tmp_path / "cache"),
-                   "PATH": os.pathsep.join([str(bin_dir), tools["PATH"]])}
-    [install] = next(b for b in BLOCKS["Install it once as a tool, then run type checkers through it from your project:"]
-                     if b[0].startswith(installer))
+    env = tools | {
+        "UV_TOOL_DIR": str(tmp_path / "uv-tools"),
+        "UV_TOOL_BIN_DIR": str(bin_dir),
+        "PIPX_HOME": str(tmp_path / "pipx"),
+        "PIPX_BIN_DIR": str(bin_dir),
+        "PEP660_STATIC_CACHE": str(tmp_path / "cache"),
+        "PATH": os.pathsep.join([str(bin_dir), tools["PATH"]]),
+    }
+    [install] = next(
+        b
+        for b in BLOCKS["Install it once as a tool, then run type checkers through it from your project:"]
+        if b[0].startswith(installer)
+    )
     run(command(install), tmp_path, env)
     usage = BLOCKS["Install it once as a tool, then run type checkers through it from your project:"]
     runs = next(b for b in usage if b[0].startswith("pep660-static run"))
@@ -222,8 +241,12 @@ def test_usage_without_installing_it(installer: str, tmp_path: Path, tools: dict
     assert run(["pep660-static", "path"], repo, env).stdout.strip()
     [by_hand] = BLOCKS["stays third-party. To pass that setting yourself:"]
     assert run(["bash", "-c", by_hand[0]], repo, env).returncode == 0
-    [with_options] = BLOCKS["such as `--config extra.toml`, give that command after `--` so they are taken into account:"]
-    assert run(shlex.split(with_options[0]), repo, env).stdout.strip() == 'lint.isort.known-first-party = ["six", "mypkg"]'
+    [with_options] = BLOCKS[
+        "such as `--config extra.toml`, give that command after `--` so they are taken into account:"
+    ]
+    assert (
+        run(shlex.split(with_options[0]), repo, env).stdout.strip() == 'lint.isort.known-first-party = ["six", "mypkg"]'
+    )
     assert files(repo) == before  # nothing written into the project or its .venv
 
 

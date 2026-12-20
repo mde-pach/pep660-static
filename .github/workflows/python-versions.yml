@@ -1,0 +1,64 @@
+# Weekly: when a newer CPython is out, test it with this repository's own CI and, if it
+# passes, open a PR that adds its classifier. Like Dependabot, for Python versions.
+name: python-versions
+on:
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: python-versions
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    uses: mde-pach/kixit/.github/workflows/python-versions-scan.yml@1ac0bdc3cf314915d6fa8f7aa11962c90e05f7e3 # v0.2.0
+    permissions: {contents: read}
+
+  test:
+    needs: scan
+    if: needs.scan.outputs.newer != ''
+    uses: ./.github/workflows/ci.yml
+    # what ci.yml's jobs ask for: GitHub refuses to start the run when the caller grants less
+    permissions: {contents: read, actions: read, pull-requests: write}
+    with:
+      pythons: ${{ needs.scan.outputs.newer }}
+
+  propose:
+    needs: [scan, test]
+    runs-on: ubuntu-latest
+    # actions: write lets this job approve the CI run of the PR it opens: GitHub holds runs
+    # triggered by GITHUB_TOKEN for approval, and the PR needs the report job to pass.
+    permissions: {contents: write, pull-requests: write, actions: write}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: {enable-cache: false}
+      - name: Add the classifiers
+        env:
+          HIGHEST: ${{ needs.scan.outputs.highest }}
+        run: uvx pyproject-fmt==2.31.6 --max-supported-python "$HIGHEST" pyproject.toml || true
+      - id: pr
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        with:
+          branch: python-versions/${{ needs.scan.outputs.highest }}
+          commit-message: Support Python ${{ needs.scan.outputs.highest }}
+          title: Support Python ${{ needs.scan.outputs.highest }}
+          body: |
+            Python ${{ needs.scan.outputs.highest }} is out and this library's tests pass on it
+            (tested by the python-versions workflow). This PR adds its classifier, so CI keeps testing it.
+          delete-branch: true
+      - name: Approve the PR's CI run
+        if: steps.pr.outputs.pull-request-head-sha != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.pr.outputs.pull-request-head-sha }}
+        run: |
+          for _ in $(seq 30); do
+            ids=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$SHA&status=action_required" --jq '.workflow_runs[].id')
+            [ -n "$ids" ] && break; sleep 5
+          done
+          for id in $ids; do gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/approve"; done

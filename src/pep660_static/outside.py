@@ -213,6 +213,16 @@ class NoRuffSettings(Exception):
     """ruff did not run, failed, or printed settings without the lines read here."""
 
 
+def settings_path(quoted: str) -> str:
+    """The path of ruff's "Settings path:" line. It reads as JSON on Linux and macOS; on Windows ruff prints
+    the path between quotes with its backslashes as they are (C:\\Users is not JSON)."""
+    try:
+        path: str = json.loads(quoted)
+    except ValueError:
+        path = quoted[1:-1] if len(quoted) >= 2 and quoted[0] == quoted[-1] == '"' else quoted
+    return path
+
+
 def ruff_settings(argv: list[str]) -> tuple[str, list[str], list[str]]:
     """What ruff resolves for this command line: its project root (the folder of its configuration file, else
     the working folder), the project's first-party patterns, and every pattern given a section."""
@@ -223,7 +233,7 @@ def ruff_settings(argv: list[str]) -> tuple[str, list[str], list[str]]:
         raise NoRuffSettings(f"{argv[0]} does not run: {e}") from None
     for line in done.stdout.splitlines():
         if line.startswith("Settings path: "):
-            root = os.path.dirname(json.loads(line.removeprefix("Settings path: ")))
+            root = os.path.dirname(settings_path(line.removeprefix("Settings path: ")))
         elif line.startswith("linter.isort.known_modules = "):
             seen = True
         elif m := KNOWN.match(line):

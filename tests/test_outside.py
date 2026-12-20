@@ -525,3 +525,15 @@ def test_ruff_keeps_settings_given_on_the_command_line(ruff_project: Path, monke
 def test_ruff_format_and_other_tools_unchanged(ruff_project: Path) -> None:
     python = outside.find_python(str(ruff_project / ".venv"))
     assert outside.command(["ruff", "format", "app.py"], python)[0] == ["ruff", "format", "app.py"]
+
+
+@pytest.mark.parametrize(
+    ("printed", "path"),
+    [
+        ('"/home/me/proj/pyproject.toml"', "/home/me/proj/pyproject.toml"),
+        ('"/home/me/caf\\u00e9/ruff.toml"', "/home/me/caf\u00e9/ruff.toml"),  # valid JSON is read as JSON
+        ('"C:\\Users\\me\\proj\\pyproject.toml"', "C:\\Users\\me\\proj\\pyproject.toml"),  # Windows: as is
+    ],
+)
+def test_ruff_settings_path_on_every_system(printed: str, path: str) -> None:
+    assert outside.settings_path(printed) == path

@@ -277,12 +277,9 @@ def test_path_fails_when_the_rebuild_by_another_process_does_not_end(
 
 
 def old_python() -> str:
-    """A Python older than 3.10 (no sys.stdlib_module_names), found by uv; CI installs it."""
-    found = subprocess.run([UV, "python", "find", "3.8"], capture_output=True, text=True, check=False, env=env())
-    if found.returncode:
-        if os.environ.get("CI"):
-            pytest.fail("CI installs Python 3.8 for this test")
-        pytest.skip("no Python 3.8: uv python install 3.8")
+    """A Python older than 3.10 (no sys.stdlib_module_names), installed by uv on first use."""
+    subprocess.run([UV, "python", "install", "-q", "3.8"], check=True, env=env())
+    found = subprocess.run([UV, "python", "find", "3.8"], capture_output=True, text=True, check=True, env=env())
     return found.stdout.strip()
 
 

@@ -27,7 +27,7 @@ From the repository root (needs `uv` and `git`):
 ```sh
 python tests/integration/run.py --sets newest --only st-src   # all cases and sets without options
 python tests/integration/score.py
-PEP660_STATIC_INTEGRATION=1 PEP660_STATIC_SOURCE=$PWD uv run --isolated --with pytest -- pytest tests/integration
+uv run pytest tests/integration
 ```
 
 `--shard i/n` runs one slice of the cases. `INTEGRATION_KEEP=1` keeps each case's folder;

@@ -2,8 +2,8 @@
 pep660-static: a setuptools project whose package `mypkg` lives in a folder named `lib/`, installed in
 editable mode (setuptools then installs an import hook).
 
-Runs only with PEP660_STATIC_INTEGRATION=1. The README installs from GitHub; PEP660_STATIC_SOURCE
-replaces that URL (CI: the commit under test).
+The README installs from GitHub; the tests install this checkout instead (PEP660_STATIC_SOURCE gives
+another source). The installers and checkers of tools.toml are installed on first use.
 """
 
 import os
@@ -18,13 +18,8 @@ from env import INSTALLERS, checker_bin, checker_sets, ensure_tools
 ROOT = Path(__file__).resolve().parents[2]
 README = (ROOT / "README.md").read_text()
 URL = "git+https://github.com/mde-pach/pep660-static"
-SOURCE = os.environ.get("PEP660_STATIC_SOURCE", URL)
+SOURCE = os.environ.get("PEP660_STATIC_SOURCE", str(ROOT))
 NEWEST = next(iter(checker_sets()))
-
-pytestmark = pytest.mark.skipif(
-    not os.environ.get("PEP660_STATIC_INTEGRATION"),
-    reason="set PEP660_STATIC_INTEGRATION=1 (installs tools and packages)",
-)
 
 PYPROJECT = """\
 [build-system]

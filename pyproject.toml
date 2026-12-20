@@ -37,6 +37,11 @@ packages = ["src/pep660_static"]
 [dependency-groups]
 dev = ["pytest"]
 
+[tool.check-wheel-contents]
+# the start-up files sit next to the package on purpose: Python reads them from site-packages
+toplevel = "pep660_static,00_pep660_static.start"
+ignore = "W003"
+
 [tool.ruff]
 line-length = 120
 

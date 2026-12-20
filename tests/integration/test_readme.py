@@ -10,6 +10,7 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -20,6 +21,10 @@ README = (ROOT / "README.md").read_text()
 URL = "git+https://github.com/mde-pach/pep660-static"
 SOURCE = os.environ.get("PEP660_STATIC_SOURCE", str(ROOT))
 NEWEST = next(iter(checker_sets()))
+
+pytestmark = pytest.mark.skipif(
+    sys.platform == "win32", reason="the README's commands are written for a POSIX shell, run on Linux and macOS"
+)
 
 PYPROJECT = """\
 [build-system]
@@ -76,7 +81,9 @@ def tools() -> dict[str, str]:
     """PATH with the installers and the newest type checkers, as a user would have them."""
     ensure_tools([NEWEST])
     path = os.pathsep.join([str(INSTALLERS), str(checker_bin(NEWEST)), os.environ["PATH"]])
-    return {k: v for k, v in os.environ.items() if k not in {"VIRTUAL_ENV", "PYTHONPATH"}} | {"PATH": path}
+    # a user's shell: no active environment, and none of the CI's uv settings (UV_LOCKED for its own project)
+    drop = {"VIRTUAL_ENV", "PYTHONPATH", "UV_LOCKED", "UV_FROZEN"}
+    return {k: v for k, v in os.environ.items() if k not in drop} | {"PATH": path}
 
 
 def run(cmd: list[str], cwd: Path, env: dict[str, str], ok: bool = True) -> subprocess.CompletedProcess[str]:

@@ -120,8 +120,11 @@ def start() -> None:
     both the .start file and pep660-static's own .dist-info (never a source folder holding the file)."""
     for entry in list(sys.path):
         try:
-            if entry and os.path.isfile(os.path.join(entry, "00_pep660_static.start")):
-                if any(n.startswith("pep660_static-") and n.endswith(".dist-info") for n in os.listdir(entry)):
-                    startup(entry)
+            if (
+                entry
+                and os.path.isfile(os.path.join(entry, "00_pep660_static.start"))
+                and any(n.startswith("pep660_static-") and n.endswith(".dist-info") for n in os.listdir(entry))
+            ):
+                startup(entry)
         except Exception:
             _report()

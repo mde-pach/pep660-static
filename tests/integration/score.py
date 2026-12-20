@@ -41,10 +41,15 @@ Json = dict[str, Any]
 CHECKERS = ("ty", "pyright", "basedpyright", "mypy")
 NOT_OK = {"unresolved", "skipped"}
 COLUMNS = ("editable", "outside", "inside", "inside_cold", "inside_compiled")
-NAMES = {"python": "Python's own imports (the reference)", "editable": "Editable install alone (the problem)",
-         "outside": "pep660-static used from outside", "inside": "pep660-static installed in the environment",
-         "inside_cold": "  ty before any Python start (nothing built yet: expected to fail)", "inside_compiled": "  ty after `uv sync --compile-bytecode`",
-         "unchanged": "Python's imports and your files unchanged"}
+NAMES = {
+    "python": "Python's own imports (the reference)",
+    "editable": "Editable install alone (the problem)",
+    "outside": "pep660-static used from outside",
+    "inside": "pep660-static installed in the environment",
+    "inside_cold": "  ty before any Python start (nothing built yet: expected to fail)",
+    "inside_compiled": "  ty after `uv sync --compile-bytecode`",
+    "unchanged": "Python's imports and your files unchanged",
+}
 
 
 def is_regular(fx: Fixture, i: int) -> bool:
@@ -108,7 +113,9 @@ def answer(fx: Fixture, tool: str, vals: list[str], i: int) -> str:
     return got
 
 
-def judge(row: Json, fx: Fixture, vantage: str, col: str, status: Json, alone: Json | None, normal: Json | None) -> list[Json]:
+def judge(
+    row: Json, fx: Fixture, vantage: str, col: str, status: Json, alone: Json | None, normal: Json | None
+) -> list[Json]:
     out: list[Json] = []
     for tool in (*CHECKERS, "ruff"):
         vals = status.get(tool)
@@ -124,15 +131,33 @@ def judge(row: Json, fx: Fixture, vantage: str, col: str, status: Json, alone: J
             # ruff through `pep660-static run` is given the answer: it must be right, whatever a normal install gives
             strict = col == "editable" or (tool == "ruff" and col == "outside")
             as_normal = not strict and i < len(nvals) and answer(fx, tool, nvals, i) == got
-            c = {"column": col, "vantage": vantage, "tool": tool, "probe": fx.modules[i].target(),
-                 "where": where(row, fx, i), "want": sorted(want), "got": got, "pass": got in want or as_normal}
+            c = {
+                "column": col,
+                "vantage": vantage,
+                "tool": tool,
+                "probe": fx.modules[i].target(),
+                "where": where(row, fx, i),
+                "want": sorted(want),
+                "got": got,
+                "pass": got in want or as_normal,
+            }
             if got not in want and as_normal:
                 c["why"] = "same as a normal install"
             out.append(c)
     if "mypy_src" in status and alone and "mypy_src" in alone:
         want_src = sorted({"ok", *alone["mypy_src"]})
-        out.append({"column": col, "vantage": vantage, "tool": "mypy_src", "probe": "(project folders)", "where": "-",
-                    "want": want_src, "got": status["mypy_src"][0], "pass": status["mypy_src"][0] in want_src})
+        out.append(
+            {
+                "column": col,
+                "vantage": vantage,
+                "tool": "mypy_src",
+                "probe": "(project folders)",
+                "where": "-",
+                "want": want_src,
+                "got": status["mypy_src"][0],
+                "pass": status["mypy_src"][0] in want_src,
+            }
+        )
     return out
 
 
@@ -154,14 +179,29 @@ def python_checks(row: Json, fx: Fixture) -> list[Json]:
                 want, got = "unreachable", "unreachable" if "error" in h else f"imported from {got_file}"
             elif not fx.runtime_expected or row["frontend"] == "none":
                 continue
-            elif m.target() in fx.site_holders or any(m.path == t or m.path.startswith(t.rstrip("/") + "/") for t in fx.regular_targets):
-                want, got = "site-packages", "site-packages" if "site-packages" in got_file else (got_file or h.get("error", "?"))
+            elif m.target() in fx.site_holders or any(
+                m.path == t or m.path.startswith(t.rstrip("/") + "/") for t in fx.regular_targets
+            ):
+                want, got = (
+                    "site-packages",
+                    "site-packages" if "site-packages" in got_file else (got_file or h.get("error", "?")),
+                )
             else:
                 rel = m.path.strip("/")
                 ok = "error" not in h and (rel in ("", ".") or f"/{rel}/" in got_file or got_file.endswith(f"/{rel}"))
                 want, got = f".../{rel}", f".../{rel}" if ok else (got_file or h.get("error", "?"))
-        out.append({"column": "python", "vantage": "-", "tool": "python", "probe": m.target(), "where": "-",
-                    "want": [want], "got": got, "pass": got == want})
+        out.append(
+            {
+                "column": "python",
+                "vantage": "-",
+                "tool": "python",
+                "probe": m.target(),
+                "where": "-",
+                "want": [want],
+                "got": got,
+                "pass": got == want,
+            }
+        )
     return out
 
 
@@ -174,16 +214,37 @@ def same_imports(a: Json, b: Json) -> bool:
 
 def unchanged_checks(row: Json) -> list[Json]:
     out = []
-    for key, what in (("imports_outside", "imports, pep660-static used from outside"),
-                      ("imports_inside", "imports, pep660-static installed")):
+    for key, what in (
+        ("imports_outside", "imports, pep660-static used from outside"),
+        ("imports_inside", "imports, pep660-static installed"),
+    ):
         if key in row:
             ok = same_imports(row["imports"], row[key])
-            out.append({"column": "unchanged", "vantage": "-", "tool": "python", "probe": what, "where": "-",
-                        "want": ["same files"], "got": "same files" if ok else "changed", "pass": ok})
+            out.append(
+                {
+                    "column": "unchanged",
+                    "vantage": "-",
+                    "tool": "python",
+                    "probe": what,
+                    "where": "-",
+                    "want": ["same files"],
+                    "got": "same files" if ok else "changed",
+                    "pass": ok,
+                }
+            )
     for place, changed in row.get("outside_changed", {}).items():
-        out.append({"column": "unchanged", "vantage": "-", "tool": "files", "probe": f"{place}, used from outside",
-                    "where": "-", "want": ["nothing changed"], "got": "nothing changed" if not changed else ", ".join(changed[:5]),
-                    "pass": not changed})
+        out.append(
+            {
+                "column": "unchanged",
+                "vantage": "-",
+                "tool": "files",
+                "probe": f"{place}, used from outside",
+                "where": "-",
+                "want": ["nothing changed"],
+                "got": "nothing changed" if not changed else ", ".join(changed[:5]),
+                "pass": not changed,
+            }
+        )
     return out
 
 
@@ -196,8 +257,20 @@ def main() -> int:
     for row in raw["cells"]:
         cell = {"case": row["case"], "frontend": row["frontend"]}
         if "error" in row:
-            checks.append({**cell, "set": "-", "column": "harness", "vantage": "-", "tool": "harness", "probe": "-",
-                           "where": "-", "want": ["no error"], "got": row["error"][:200], "pass": False})
+            checks.append(
+                {
+                    **cell,
+                    "set": "-",
+                    "column": "harness",
+                    "vantage": "-",
+                    "tool": "harness",
+                    "probe": "-",
+                    "where": "-",
+                    "want": ["no error"],
+                    "got": row["error"][:200],
+                    "pass": False,
+                }
+            )
             continue
         fx = fixtures[row["case"]]
         checks += [{**cell, "set": "-", **c} for c in python_checks(row, fx) + unchanged_checks(row)]
@@ -207,17 +280,28 @@ def main() -> int:
                 normal = normals.get(row["case"], {}).get(s, {}).get(v, {}).get("status")
                 inside = dict(row["inside"][s][v]["status"])
                 inside["ty"] = row["inside_warm"][s][v]["status"]["ty"]  # ty after one Python start
-                for col, status in (("editable", alone), ("outside", row["outside"][s][v]["status"]), ("inside", inside),
-                                    ("inside_cold", row["inside_cold"][s][v]["status"]),
-                                    ("inside_compiled", row["inside_compiled"][s][v]["status"])):
+                for col, status in (
+                    ("editable", alone),
+                    ("outside", row["outside"][s][v]["status"]),
+                    ("inside", inside),
+                    ("inside_cold", row["inside_cold"][s][v]["status"]),
+                    ("inside_compiled", row["inside_compiled"][s][v]["status"]),
+                ):
                     checks += [{**cell, "set": s, **c} for c in judge(row, fx, v, col, status, alone, normal)]
     (RESULTS / "checks.json").write_text(json.dumps(checks, indent=1))
 
     meta = raw["meta"]
-    lines = ["# Integration results", "",
-             f"{meta['generated']}, {meta['platform']}, shard {meta['shard']}, {meta['wheel']}.", "",
-             f"{len({r['case'] for r in raw['cells']})} cases, {len(raw['cells'])} editable installs, "
-             f"{len(normals)} normal installs as reference.", ""]
+    lines = [
+        "# Integration results",
+        "",
+        f"{meta['generated']}, {meta['platform']}, shard {meta['shard']}, {meta['wheel']}.",
+        "",
+        (
+            f"{len({r['case'] for r in raw['cells']})} cases, {len(raw['cells'])} editable installs, "
+            f"{len(normals)} normal installs as reference."
+        ),
+        "",
+    ]
     rows = [("-", "python"), *((s, col) for s in sets for col in COLUMNS), ("-", "unchanged"), ("-", "harness")]
     lines += ["| Checkers | | Checks | Passed | Failed | Failed by tool |", "|---|---|---:|---:|---:|---|"]
     for s, col in rows:
@@ -227,12 +311,15 @@ def main() -> int:
         failed = [c for c in cs if not c["pass"]]
         by_tool = ", ".join(f"{t} {n}" for t, n in sorted(Counter(c["tool"] for c in failed).items())) or "-"
         versions = ", ".join(f"{k} {v}" for k, v in meta["versions"][s].items()) if s != "-" else ""
-        lines.append(f"| {versions} | {NAMES.get(col, col)} | {len(cs)} | {len(cs) - len(failed)} | {len(failed)} | {by_tool} |")
+        lines.append(
+            f"| {versions} | {NAMES.get(col, col)} | {len(cs)} | {len(cs) - len(failed)} | {len(failed)} | {by_tool} |"
+        )
     failing: dict[tuple[str, str, str], list[str]] = defaultdict(list)
     for c in checks:
         if not c["pass"] and c["column"] not in ("editable", "inside_cold"):
             failing[(c["set"], c["column"], c["case"])].append(
-                f"{c['frontend']}/{c['vantage']} {c['tool']} {c['probe']}: want {'|'.join(c['want'])}, got {c['got']}")
+                f"{c['frontend']}/{c['vantage']} {c['tool']} {c['probe']}: want {'|'.join(c['want'])}, got {c['got']}"
+            )
     lines += ["", "## Failing checks" if failing else "No failing check."]
     for (s, col, case), items in sorted(failing.items()):
         lines.append(f"- **{s} {col}**, {case}: " + "; ".join(items[:6]) + (" …" if len(items) > 6 else ""))

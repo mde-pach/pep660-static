@@ -95,8 +95,15 @@ def test_same_subpackage_in_two_merged_folders(tmp_path: Path) -> None:
     two = files(tmp_path / "two", {"acme/shared/b.py": "", "acme/shared/deep/y.py": ""})
     sp = site(tmp_path)
     setuptools(sp, "pone", {}, {"acme": [f"{one}/acme", f"{two}/acme"]})
-    names = ["acme", "acme.shared", "acme.shared.a", "acme.shared.b", "acme.shared.deep",
-             "acme.shared.deep.x", "acme.shared.deep.y"]  # fmt: skip
+    names = [
+        "acme",
+        "acme.shared",
+        "acme.shared.a",
+        "acme.shared.b",
+        "acme.shared.deep",
+        "acme.shared.deep.x",
+        "acme.shared.deep.y",
+    ]
     check(tmp_path, names)
 
 
@@ -109,7 +116,16 @@ def dupe_in_site(tmp: Path) -> Path:
 
 def test_regular_wins_over_setuptools_copy_which_adds_children(tmp_path: Path) -> None:
     sp = dupe_in_site(tmp_path)
-    repo = files(tmp_path / "repo", {"dupe/__init__.py": "", "dupe/base.py": "", "dupe/extra.py": "", "dupe/sub/__init__.py": "", "dupe/sub/m.py": ""})
+    repo = files(
+        tmp_path / "repo",
+        {
+            "dupe/__init__.py": "",
+            "dupe/base.py": "",
+            "dupe/extra.py": "",
+            "dupe/sub/__init__.py": "",
+            "dupe/sub/m.py": "",
+        },
+    )
     setuptools(sp, "dupe", {"dupe": f"{repo}/dupe"})
     shown = check(tmp_path, ["dupe", "dupe.base", "dupe.extra", "dupe.sub", "dupe.sub.m"])
     assert shown == {"dupe-stubs": "folder"} and overlay(sp, "before") == {"dupe": "folder"}
@@ -236,14 +252,35 @@ def test_package_dir_renames_and_py_modules(tmp_path: Path) -> None:
     setuptools(sp, "orgx", {"org.my.x": f"{orgx}"}, {"org": [], "org.my": []})
     setuptools(sp, "mods", {"root_mod": f"{mods}/root_mod.py", "lib_mod": f"{mods}/lib/lib_mod"})
     setuptools(sp, "roots", {"pone": f"{roots}/lib/pone", "ptwo": f"{roots}/test/lib/ptwo"})
-    names = ["pflat", "tests", "pthree", "pfoo", "pfoo.m", "testbed", "testbed.core", "org.my.x", "org.my.x.y",
-             "root_mod", "lib_mod", "pone", "ptwo"]  # fmt: skip
+    names = [
+        "pflat",
+        "tests",
+        "pthree",
+        "pfoo",
+        "pfoo.m",
+        "testbed",
+        "testbed.core",
+        "org.my.x",
+        "org.my.x.y",
+        "root_mod",
+        "lib_mod",
+        "pone",
+        "ptwo",
+    ]
     check(tmp_path, names)
 
 
 def test_uv_workspace_members(tmp_path: Path) -> None:
-    ws = files(tmp_path / "ws", {"pyproject.toml": "", "packages/a/pyproject.toml": "", "packages/a/src/wa/__init__.py": "",
-                                 "packages/b/pyproject.toml": "", "packages/b/src/wb/__init__.py": ""})  # fmt: skip
+    ws = files(
+        tmp_path / "ws",
+        {
+            "pyproject.toml": "",
+            "packages/a/pyproject.toml": "",
+            "packages/a/src/wa/__init__.py": "",
+            "packages/b/pyproject.toml": "",
+            "packages/b/src/wb/__init__.py": "",
+        },
+    )
     sp = site(tmp_path)
     dist(sp, "wa", "_wa.pth", [f"{ws}/packages/a/src"])
     dist(sp, "wb", "_wb.pth", [f"{ws}/packages/b/src"])
@@ -262,8 +299,17 @@ def test_pip_install_e_git_checkout(tmp_path: Path) -> None:
 
 
 def test_flat_layout_exposes_only_the_package(tmp_path: Path) -> None:
-    repo = files(tmp_path / "repo", {"setup.py": "", "psib/__init__.py": "", "tests/__init__.py": "",
-                                     "tests/helpers.py": "", "scripts/run.py": "", "loose.py": ""})  # fmt: skip
+    repo = files(
+        tmp_path / "repo",
+        {
+            "setup.py": "",
+            "psib/__init__.py": "",
+            "tests/__init__.py": "",
+            "tests/helpers.py": "",
+            "scripts/run.py": "",
+            "loose.py": "",
+        },
+    )
     app = files(tmp_path / "app", {"tests/test_app.py": ""})  # the app's own tests/ namespace folder
     sp = site(tmp_path)
     setuptools(sp, "psib", {"psib": f"{repo}/psib"})
@@ -292,7 +338,12 @@ def test_path_copy_wins_but_setuptools_copy_adds_children(tmp_path: Path) -> Non
     setuptools(sp, "pb", {"dupe": f"{two}/dupe"})
     assert check(tmp_path, ["dupe", "dupe.a", "dupe.b"]) == {"dupe": "folder"}
     found = probe(sp, ["dupe", "dupe.b"], startup=False).mods
-    assert found["dupe"] is not None and str(one) in str(found["dupe"][0]) and found["dupe.b"] is not None and str(two) in str(found["dupe.b"][0])
+    assert (
+        found["dupe"] is not None
+        and str(one) in str(found["dupe"][0])
+        and found["dupe.b"] is not None
+        and str(two) in str(found["dupe.b"][0])
+    )
 
 
 def test_names_match_with_their_case(tmp_path: Path) -> None:

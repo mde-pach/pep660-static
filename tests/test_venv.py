@@ -10,8 +10,10 @@ from pathlib import Path
 from conftest import UV, install, venv
 from support import env, files, overlay, setuptools, venv_python
 
-SHOW = ("import json, sys; print(json.dumps([sys.path, "
-        "sum(getattr(h, '__module__', '') == 'pep660_static._startup' for h in sys.path_hooks)]))")  # fmt: skip
+SHOW = (
+    "import json, sys; print(json.dumps([sys.path, "
+    "sum(getattr(h, '__module__', '') == 'pep660_static._startup' for h in sys.path_hooks)]))"
+)
 
 
 def start(python: Path, **extra: str) -> tuple[list[str], int, str]:
@@ -33,7 +35,9 @@ def test_installed_wheel(tmp_path: Path, wheel: Path) -> None:
     main = str(sp / "_pep660_static/main")
     assert path.index(main) == path.index(str(sp)) + 1 and len(path) == len(set(path))
     assert overlay(sp) == {"psix": "link"}
-    imported = subprocess.run([str(python), "-c", "import psix; print(psix.__file__)"], capture_output=True, text=True)
+    imported = subprocess.run(
+        [str(python), "-c", "import psix; print(psix.__file__)"], capture_output=True, text=True, check=False
+    )
     assert os.path.normpath(imported.stdout.strip()) == str(repo / "psix" / "__init__.py")
 
 

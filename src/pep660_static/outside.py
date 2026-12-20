@@ -20,6 +20,7 @@ WAIT = 120.0  # seconds to wait for another process rebuilding the same overlay 
 class Busy(Exception):
     """Another process is still rebuilding the overlay: no answer to give yet."""
 
+
 # Run with -S -E -s: none of the target's start-up code runs. Without `site`, a venv's prefix is not
 # set: find its pyvenv.cfg as site.venv() would and ask sysconfig for that prefix's folders.
 # Python 3.8 syntax: the target may be older than pep660-static's own Python. Before 3.10 there is no
@@ -95,8 +96,12 @@ def _stamp(python: str) -> list[object]:
     it leads to), its venv's pyvenv.cfg, and the question asked."""
     exe = os.path.dirname(os.path.abspath(python))
     out: list[object] = [hashlib.sha256(INFO.encode()).hexdigest()]
-    for path, follow in ((python, False), (python, True), (os.path.join(exe, "pyvenv.cfg"), True),
-                         (os.path.join(os.path.dirname(exe), "pyvenv.cfg"), True)):  # fmt: skip
+    for path, follow in (
+        (python, False),
+        (python, True),
+        (os.path.join(exe, "pyvenv.cfg"), True),
+        (os.path.join(os.path.dirname(exe), "pyvenv.cfg"), True),
+    ):
         try:
             st = os.stat(path, follow_symlinks=follow)
             out.append([os.path.realpath(path) if follow else os.path.abspath(path), st.st_mtime_ns, st.st_size])
@@ -108,7 +113,9 @@ def _stamp(python: str) -> list[object]:
 def _info(python: str) -> dict[str, Any]:
     """The interpreter's answers (its site-packages folders, module file endings, prefix, standard library
     names), asked once by running it and kept in the cache until the interpreter or its venv changes."""
-    saved = os.path.join(cache_root(), "interpreters", hashlib.sha256(os.path.abspath(python).encode()).hexdigest()[:16])
+    saved = os.path.join(
+        cache_root(), "interpreters", hashlib.sha256(os.path.abspath(python).encode()).hexdigest()[:16]
+    )
     stamp = _stamp(python)
     try:
         with open(saved, encoding="utf-8") as f:
@@ -142,11 +149,14 @@ def folders(python: str) -> list[str]:
         # always our own copy, also when pep660-static is installed in the environment: that copy is kept up
         # to date only by the environment's Python starting, and may be another version of pep660-static
         home = os.path.join(cache_root(), hashlib.sha256(sitedir.encode()).hexdigest()[:16])
-        done = build.refresh(sitedir, home=home, suffixes=tuple(info["suffixes"]), stdlib=frozenset(info["stdlib"]),
-                             wait=WAIT)  # fmt: skip
+        done = build.refresh(
+            sitedir, home=home, suffixes=tuple(info["suffixes"]), stdlib=frozenset(info["stdlib"]), wait=WAIT
+        )
         if not done:
             raise Busy(f"another process is still rebuilding the overlay of {sitedir} after {WAIT:.0f} s")
-        out += [p for view in ("before", "main") if os.path.isdir(p := os.path.join(home, ROOT, view)) and os.listdir(p)]
+        out += [
+            p for view in ("before", "main") if os.path.isdir(p := os.path.join(home, ROOT, view)) and os.listdir(p)
+        ]
     return out
 
 
@@ -178,7 +188,9 @@ def own_names(python: str, root: str, info: dict[str, Any] | None = None) -> set
         scan = discover.scan(sitedir, suffixes, frozenset(info["stdlib"]))
         for folder in scan.folders:
             if own(folder) and os.path.isdir(folder):
-                names |= {n for f in os.listdir(folder) if (n := discover.module_name(f, os.path.join(folder, f), suffixes))}
+                names |= {
+                    n for f in os.listdir(folder) if (n := discover.module_name(f, os.path.join(folder, f), suffixes))
+                }
         for finder in scan.finders:
             trees: dict[str, list[discover.Tree]] = {n: [t] for n, t in finder.modules.items()}
             for extra in (finder.paths, finder.namespaces):

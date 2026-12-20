@@ -30,8 +30,14 @@ def files(root: Path, spec: dict[str, str]) -> Path:
     return root
 
 
-def dist(sp: Path, name: str, pth: str | None = None, lines: Sequence[str] = (), metadata: str = "",
-         top_level: list[str] | None = None) -> Path:  # fmt: skip
+def dist(
+    sp: Path,
+    name: str,
+    pth: str | None = None,
+    lines: Sequence[str] = (),
+    metadata: str = "",
+    top_level: list[str] | None = None,
+) -> Path:
     """A .dist-info for `name`; with `pth`, a .pth file of `lines` that its RECORD lists."""
     info = sp / f"{name}-0.1.0.dist-info"
     info.mkdir(parents=True)
@@ -46,7 +52,7 @@ def dist(sp: Path, name: str, pth: str | None = None, lines: Sequence[str] = (),
     return info
 
 
-SETUPTOOLS = '''\
+SETUPTOOLS = """\
 import sys
 from importlib.machinery import ModuleSpec, PathFinder
 from importlib.machinery import all_suffixes as module_suffixes
@@ -111,7 +117,7 @@ def install():
         sys.path_hooks.append(_EditableNamespaceFinder._path_hook)
     if PATH_PLACEHOLDER not in sys.path:
         sys.path.append(PATH_PLACEHOLDER)
-'''
+"""
 
 
 def setuptools(sp: Path, name: str, mapping: dict[str, str], namespaces: dict[str, list[str]] | None = None) -> None:
@@ -123,7 +129,7 @@ def setuptools(sp: Path, name: str, mapping: dict[str, str], namespaces: dict[st
     dist(sp, name, f"__editable__.{name}-0.1.0.pth", [f"import {module}; {module}.install()"])
 
 
-EDITABLES_RUNTIME = '''\
+EDITABLES_RUNTIME = """\
 import importlib.util
 import sys
 
@@ -144,7 +150,7 @@ class RedirectingFinder:
     def install(cls):
         if cls not in sys.meta_path:
             sys.meta_path.append(cls)
-'''
+"""
 
 
 def editables(sp: Path, name: str, mapping: dict[str, str], runtime: bool = True) -> None:
@@ -158,7 +164,7 @@ def editables(sp: Path, name: str, mapping: dict[str, str], runtime: bool = True
     dist(sp, name, f"{module}.pth", [f"import {module}"])
 
 
-SKBUILD = '''\
+SKBUILD = """\
 import importlib.util
 import os
 import sys
@@ -190,11 +196,18 @@ def install(known_source_files, known_wheel_files, path, rebuild=False, verbose=
 
 
 install({source!r}, {wheel!r}, {packages!r}, False, False, [])
-'''
+"""
 
 
-def skbuild(sp: Path, name: str, source: dict[str, str], wheel: dict[str, str], packages: dict[str, list[str]],
-            folder_line: str | None = None, front: bool = True) -> None:  # fmt: skip
+def skbuild(
+    sp: Path,
+    name: str,
+    source: dict[str, str],
+    wheel: dict[str, str],
+    packages: dict[str, list[str]],
+    folder_line: str | None = None,
+    front: bool = True,
+) -> None:
     """scikit-build-core redirect mode: _editable_skbc_<name>.pth (+ optional folder line) and module."""
     module = f"_{name}_editable"
     register = "sys.meta_path.insert(0, finder)" if front else "sys.meta_path.append(finder)"
@@ -204,7 +217,7 @@ def skbuild(sp: Path, name: str, source: dict[str, str], wheel: dict[str, str], 
     dist(sp, name, f"_editable_skbc_{name}.pth", lines)
 
 
-MESON = '''\
+MESON = """\
 import importlib.machinery
 import importlib.util
 import json
@@ -259,7 +272,7 @@ class MesonpyMetaFinder:
 
 
 sys.meta_path.insert(0, MesonpyMetaFinder({name!r}, {tops!r}, {build!r}, ["ninja"], False))
-'''
+"""
 
 
 def meson(sp: Path, name: str, tops: set[str], build: Path) -> None:
@@ -376,7 +389,9 @@ def _locate(paths: list[str], parts: list[str]) -> tuple[str | None, list[str]] 
 def tool_find(paths: list[str], name: str) -> tuple[str | None, list[str]] | None:
     """PEP 561 order: a `<top>-stubs` package first; if partial, missing modules come from the real one."""
     top, *rest = name.split(".")
-    stubs = next((os.path.join(e, top + "-stubs") for e in paths if os.path.isdir(os.path.join(e, top + "-stubs"))), None)
+    stubs = next(
+        (os.path.join(e, top + "-stubs") for e in paths if os.path.isdir(os.path.join(e, top + "-stubs"))), None
+    )
     if stubs:
         found = _locate(paths, [top + "-stubs", *rest])
         if found is not None:
@@ -449,7 +464,12 @@ def check(tmp: Path, names: list[str], stderr_ok: bool = False) -> dict[str, str
     assert len(steady.path) == len(set(steady.path)), "duplicate sys.path entries"
     for view in (steady.path, ty_paths(sp)):  # pyright/mypy (sys.path), ty (.pth folder lines)
         for name in names:
-            assert same(baseline.mods[name], tool_find(view, name)), (name, baseline.mods[name], tool_find(view, name), view)
+            assert same(baseline.mods[name], tool_find(view, name)), (
+                name,
+                baseline.mods[name],
+                tool_find(view, name),
+                view,
+            )
     return overlay(sp)
 
 

@@ -46,7 +46,9 @@ class Proc:
 
 
 def sh(cmd: list[str], cwd: Path, env: dict[str, str] | None = None, timeout: int = 900) -> Proc:
-    p = subprocess.run(cmd, cwd=cwd, env=env or clean_env(), capture_output=True, text=True, timeout=timeout)
+    p = subprocess.run(
+        cmd, cwd=cwd, env=env or clean_env(), capture_output=True, text=True, timeout=timeout, check=False
+    )
     return Proc(cmd, p.returncode, p.stdout, p.stderr)
 
 
@@ -71,8 +73,12 @@ def _venv(folder: Path, packages: list[str]) -> None:
     """A venv holding exactly `packages`, rebuilt when the list changes."""
     stamp = folder / "pinned.txt"
     python = _bin(folder) / ("python.exe" if os.name == "nt" else "python")
-    if stamp.is_file() and stamp.read_text() == "\n".join(packages) and python.exists() and subprocess.run(
-            [str(python), "-c", ""], capture_output=True).returncode == 0:  # restored from a cache: still usable
+    if (
+        stamp.is_file()
+        and stamp.read_text() == "\n".join(packages)
+        and python.exists()
+        and subprocess.run([str(python), "-c", ""], capture_output=True, check=False).returncode == 0
+    ):  # restored from a cache: still usable
         return
     uv = shutil.which("uv")
     if uv is None:
@@ -110,7 +116,7 @@ def tool_versions(sets: list[str]) -> Json:
 @dataclass
 class Work:
     root: Path
-    repo: Path      # the project, as installed
+    repo: Path  # the project, as installed
     consumer: Path  # a separate app using the same environment
 
 
@@ -191,8 +197,16 @@ def make_env(work: Path, frontend: Frontend, version: str) -> Env:
 
 
 def _pip(env: Env, *args: str) -> list[str]:
-    return [UV, "pip", "install", "-q", "--python", str(env.python),
-            *([] if env.is_venv else ["--system", "--break-system-packages"]), *args]
+    return [
+        UV,
+        "pip",
+        "install",
+        "-q",
+        "--python",
+        str(env.python),
+        *([] if env.is_venv else ["--system", "--break-system-packages"]),
+        *args,
+    ]
 
 
 def prepare(fx: Fixture, frontend: Frontend, repo: Path, env: Env, work: Path) -> None:
@@ -229,17 +243,25 @@ def install_editable(fx: Fixture, frontend: Frontend, work: Work, env: Env) -> P
     elif frontend in ("uv", "uv-system"):
         p = sh(_pip(env, *nbi, *cs, *editables), work.root, active)
     elif frontend == "uv-sync":
-        p = sh([UV, "sync", "--project", str(repo), "--python", fx.python, *fx.sync_args],
-               work.root, clean_env(UV_PROJECT_ENVIRONMENT=str(env.root)))
+        p = sh(
+            [UV, "sync", "--project", str(repo), "--python", fx.python, *fx.sync_args],
+            work.root,
+            clean_env(UV_PROJECT_ENVIRONMENT=str(env.root)),
+        )
     elif frontend == "poetry":
         # poetry installs a project's own code with a path line of its own, whatever its build backend;
         # the backend's editable install (and its import hook) comes with an editable path dependency
         app = work.root / "poetry-app"
         app.mkdir()
-        (app / "pyproject.toml").write_text('[project]\nname = "poetry-app"\nversion = "0"\nrequires-python = ">=3.11"\n'
-                                            '[tool.poetry]\npackage-mode = false\n')
-        p = sh([str(INSTALLERS / "poetry"), "add", "--no-interaction", "--editable", str(repo)], app,
-               clean_env(PATH=path, VIRTUAL_ENV=str(env.root), POETRY_VIRTUALENVS_CREATE="false"))
+        (app / "pyproject.toml").write_text(
+            '[project]\nname = "poetry-app"\nversion = "0"\nrequires-python = ">=3.11"\n'
+            "[tool.poetry]\npackage-mode = false\n"
+        )
+        p = sh(
+            [str(INSTALLERS / "poetry"), "add", "--no-interaction", "--editable", str(repo)],
+            app,
+            clean_env(PATH=path, VIRTUAL_ENV=str(env.root), POETRY_VIRTUALENVS_CREATE="false"),
+        )
     elif frontend == "pdm":  # `pdm install`: the project itself, editable, into the chosen interpreter
         pdm = str(INSTALLERS / "pdm")
         quiet = clean_env(PATH=path, PDM_CHECK_UPDATE="false")
@@ -277,8 +299,11 @@ def normal_targets(fx: Fixture, repo: Path) -> list[Path]:
 def install_normal(fx: Fixture, work: Work, env: Env) -> Proc:
     cs = [a for k, v in fx.config_settings.items() if k != "editable_mode" for a in ("--config-settings", f"{k}={v}")]
     nbi = ["--no-build-isolation"] if fx.no_build_isolation else []
-    return sh(_pip(env, *nbi, *cs, *map(str, normal_targets(fx, work.repo))), work.root,
-              clean_env(PATH=f"{env.python.parent}{os.pathsep}{os.environ['PATH']}"))
+    return sh(
+        _pip(env, *nbi, *cs, *map(str, normal_targets(fx, work.repo))),
+        work.root,
+        clean_env(PATH=f"{env.python.parent}{os.pathsep}{os.environ['PATH']}"),
+    )
 
 
 # ---------------------------------------------------------------------------- what Python imports
@@ -331,8 +356,11 @@ class Diag:
 
 
 def parse_ty(out: str, fname: str) -> list[Diag]:
-    return [Diag(int(m.group(2)), m.group(3), m.group(4))
-            for m in re.finditer(r"^(.*?):(\d+):\d+: \w+\[([\w-]+)\] (.*)$", out, re.M) if m.group(1).endswith(fname)]
+    return [
+        Diag(int(m.group(2)), m.group(3), m.group(4))
+        for m in re.finditer(r"^(.*?):(\d+):\d+: \w+\[([\w-]+)\] (.*)$", out, re.MULTILINE)
+        if m.group(1).endswith(fname)
+    ]
 
 
 def parse_pyright(out: str, fname: str) -> list[Diag]:
@@ -340,18 +368,29 @@ def parse_pyright(out: str, fname: str) -> list[Diag]:
         data: Json = json.loads(out)
     except json.JSONDecodeError:
         return [Diag(0, "crash", out[-500:])]
-    return [Diag(d["range"]["start"]["line"] + 1, d.get("rule", d["severity"]), d["message"][:300])
-            for d in data.get("generalDiagnostics", []) if d["file"].endswith(fname)]
+    return [
+        Diag(d["range"]["start"]["line"] + 1, d.get("rule", d["severity"]), d["message"][:300])
+        for d in data.get("generalDiagnostics", [])
+        if d["file"].endswith(fname)
+    ]
 
 
 def parse_mypy(out: str, fname: str) -> list[Diag]:
-    return [Diag(int(m.group(2)), m.group(4), m.group(3)[:300])
-            for m in re.finditer(r"^(.*?):(\d+): (?:error|note): (.*?)(?:\s+\[([\w-]+)\])?$", out, re.M)
-            if m.group(1).endswith(fname) and m.group(4)]
+    return [
+        Diag(int(m.group(2)), m.group(4), m.group(3)[:300])
+        for m in re.finditer(r"^(.*?):(\d+): (?:error|note): (.*?)(?:\s+\[([\w-]+)\])?$", out, re.MULTILINE)
+        if m.group(1).endswith(fname) and m.group(4)
+    ]
 
 
-UNRESOLVED = {"unresolved-import", "reportMissingImports", "import-not-found", "reportAttributeAccessIssue",
-              "missing-module-member", "attr-defined"}
+UNRESOLVED = {
+    "unresolved-import",
+    "reportMissingImports",
+    "import-not-found",
+    "reportAttributeAccessIssue",
+    "missing-module-member",
+    "attr-defined",
+}
 SKIPPED = {"import-untyped"}
 ARG_ERROR = {"invalid-argument-type", "reportArgumentType", "arg-type"}
 
@@ -380,6 +419,7 @@ def classify(diags: list[Diag], n: int) -> list[str]:
 class Handover:
     """Folders handed to the checkers the way `pep660-static run` does (empty: nothing handed over), and
     pep660-static itself, which ruff is run through (`pep660-static run -- ruff check`)."""
+
     folders: list[str] = field(default_factory=list)
     tool: Path | None = None
 
@@ -390,7 +430,11 @@ def run_checkers(fx: Fixture, env: Env, folder: Path, hand: Handover, project: b
     res: Json = {}
     raw: Json = {}
     extra = [a for d in hand.folders for a in ("--extra-search-path", d)]
-    penv = clean_env(PYTHONPATH=os.pathsep.join(hand.folders), PYTHONDONTWRITEBYTECODE="1") if hand.folders else clean_env()
+    penv = (
+        clean_env(PYTHONPATH=os.pathsep.join(hand.folders), PYTHONDONTWRITEBYTECODE="1")
+        if hand.folders
+        else clean_env()
+    )
 
     p = sh([str(bin / "ty"), "check", "--output-format", "concise", *extra, "--python", env.target, rel], folder)
     d = parse_ty(p.out, fname)
@@ -401,25 +445,56 @@ def run_checkers(fx: Fixture, env: Env, folder: Path, hand: Handover, project: b
         d = parse_pyright(p.out, fname)
         res[tool], raw[tool] = classify(d, n), [asdict(x) for x in d]
 
-    mypy = [str(bin / "mypy"), "--no-incremental", "--cache-dir", os.devnull, "--python-executable", py, "--no-error-summary"]
+    mypy = [
+        str(bin / "mypy"),
+        "--no-incremental",
+        "--cache-dir",
+        os.devnull,
+        "--python-executable",
+        py,
+        "--no-error-summary",
+    ]
     p = sh([*mypy, "--show-error-codes", rel], folder, penv)
     d = parse_mypy(p.out, fname)
     res["mypy"], raw["mypy"] = classify(d, n), [asdict(x) for x in d] or p.out[-500:]
     if project:  # mypy on the project's own source folders, as people run it (`mypy src`)
         roots = sorted({str(Path(m.path).parent) if m.path != "." else "." for m in fx.modules})
         text = (q := sh([*mypy, *roots], folder, penv)).out + q.err
-        res["mypy_src"] = ["found_twice" if "found twice" in text else "duplicate_module" if "Duplicate module" in text
-                           else "in_pythonpath" if "PYTHONPATH" in text else "crash" if q.code == 2 else "ok"]
+        res["mypy_src"] = [
+            "found_twice"
+            if "found twice" in text
+            else "duplicate_module"
+            if "Duplicate module" in text
+            else "in_pythonpath"
+            if "PYTHONPATH" in text
+            else "crash"
+            if q.code == 2
+            else "ok"
+        ]
         raw["mypy_src"] = text[-800:]
 
     # ruff: does it count each module as the project's own code (import sorting puts it last)
     probe_dir = folder / "tests" / "ruff_probe"
     probe_dir.mkdir(parents=True, exist_ok=True)
     for i, m in enumerate(fx.modules):
-        (probe_dir / f"probe_{i}.py").write_text(f"import os\n\nimport aaa_third\n\nimport {m.name}\n\nprint(os, aaa_third, {m.name})\n")
+        (probe_dir / f"probe_{i}.py").write_text(
+            f"import os\n\nimport aaa_third\n\nimport {m.name}\n\nprint(os, aaa_third, {m.name})\n"
+        )
     via = [str(hand.tool), "run", "--python", env.target, "--"] if hand.tool else []
-    p = sh([*via, str(bin / "ruff"), "check", "--no-cache", "--select", "I001", "--output-format", "json", "tests/ruff_probe"],
-           folder)
+    p = sh(
+        [
+            *via,
+            str(bin / "ruff"),
+            "check",
+            "--no-cache",
+            "--select",
+            "I001",
+            "--output-format",
+            "json",
+            "tests/ruff_probe",
+        ],
+        folder,
+    )
     try:
         flagged = {Path(x["filename"]).stem for x in json.loads(p.out)}
         res["ruff"] = ["third_party" if f"probe_{i}" in flagged else "ok" for i in range(n)]
@@ -431,8 +506,15 @@ def run_checkers(fx: Fixture, env: Env, folder: Path, hand: Handover, project: b
 
 def run_everywhere(fx: Fixture, env: Env, work: Work, hand: Handover, sets: list[str]) -> Json:
     """Every checker set, from the project itself and from a separate app."""
-    return {s: {v: run_checkers(fx, env, work.repo if v == "project" else work.consumer, hand, v == "project", checker_bin(s))
-                for v in fx.vantages} for s in sets}
+    return {
+        s: {
+            v: run_checkers(
+                fx, env, work.repo if v == "project" else work.consumer, hand, v == "project", checker_bin(s)
+            )
+            for v in fx.vantages
+        }
+        for s in sets
+    }
 
 
 def ty_only(fx: Fixture, env: Env, work: Work, sets: list[str]) -> Json:
@@ -441,7 +523,17 @@ def ty_only(fx: Fixture, env: Env, work: Work, sets: list[str]) -> Json:
         out[s] = {}
         for v in fx.vantages:
             folder = work.repo if v == "project" else work.consumer
-            p = sh([str(checker_bin(s) / "ty"), "check", "--output-format", "concise", "--python", env.target,
-                    "tests/test_check.py"], folder)
+            p = sh(
+                [
+                    str(checker_bin(s) / "ty"),
+                    "check",
+                    "--output-format",
+                    "concise",
+                    "--python",
+                    env.target,
+                    "tests/test_check.py",
+                ],
+                folder,
+            )
             out[s][v] = {"status": {"ty": classify(parse_ty(p.out, "test_check.py"), len(fx.modules))}}
     return out

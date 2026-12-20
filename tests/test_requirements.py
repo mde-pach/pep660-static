@@ -57,12 +57,26 @@ def test_disable_skips_rebuilding(tmp_path: Path) -> None:
 def test_package_removed_but_startup_files_left(tmp_path: Path) -> None:
     sp = installed(tmp_path)
     script = "import site, sys; site.addsitedir(sys.argv[1]); print(*sys.path, sep='\\n')"
-    run = subprocess.run([sys.executable, "-B", "-I", "-S", "-c", script, str(sp)], capture_output=True, text=True, env=env())
+    run = subprocess.run(
+        [sys.executable, "-B", "-I", "-S", "-c", script, str(sp)],
+        capture_output=True,
+        text=True,
+        env=env(),
+        check=False,
+    )
     assert run.returncode == 0 and run.stderr == ""  # 00 line: package not found, silent
     assert str(sp / "_pep660_static/main") in run.stdout.splitlines()
     (sp / "00_pep660_static.pth").unlink()  # pip removed the package; the generated 01 file stays
-    run = subprocess.run([sys.executable, "-B", "-I", "-S", "-c", script, str(sp)], capture_output=True, text=True, env=env())
-    assert run.stderr == "" and str(sp / "_pep660_static/main") not in run.stdout.splitlines()  # not importable by Python
+    run = subprocess.run(
+        [sys.executable, "-B", "-I", "-S", "-c", script, str(sp)],
+        capture_output=True,
+        text=True,
+        env=env(),
+        check=False,
+    )
+    assert (
+        run.stderr == "" and str(sp / "_pep660_static/main") not in run.stdout.splitlines()
+    )  # not importable by Python
 
 
 # ---- 5: start-up is cheap ------------------------------------------------------------------------
@@ -70,9 +84,17 @@ def test_package_removed_but_startup_files_left(tmp_path: Path) -> None:
 
 def test_fresh_start_imports_nothing_beyond_os_and_sys(tmp_path: Path) -> None:
     sp = installed(tmp_path)
-    script = ("import os, sys; sys.path.insert(0, sys.argv[2]); before = set(sys.modules); import pep660_static._startup as s;"
-              "s.startup(sys.argv[1]); print(sorted(set(sys.modules) - before))")  # fmt: skip
-    run = subprocess.run([sys.executable, "-B", "-I", "-S", "-c", script, str(sp), str(SRC)], capture_output=True, text=True, env=env())
+    script = (
+        "import os, sys; sys.path.insert(0, sys.argv[2]); before = set(sys.modules); import pep660_static._startup as s;"
+        "s.startup(sys.argv[1]); print(sorted(set(sys.modules) - before))"
+    )
+    run = subprocess.run(
+        [sys.executable, "-B", "-I", "-S", "-c", script, str(sp), str(SRC)],
+        capture_output=True,
+        text=True,
+        env=env(),
+        check=False,
+    )
     assert eval(run.stdout) == ["atexit", "pep660_static", "pep660_static._startup"]
     assert not _startup.stale(str(sp))
 
@@ -118,8 +140,13 @@ def test_installer_inside_python_is_seen_at_exit(tmp_path: Path) -> None:
         import support, pathlib
         support.setuptools(pathlib.Path({str(sp)!r}), "plate", {{"plate": {str(tmp_path / "repo/late")!r}}})
     """)
-    run = subprocess.run([sys.executable, "-B", "-I", "-S", "-c", script], capture_output=True, text=True,
-                         env=env(PEP660_STATIC_DEBUG="1"))  # fmt: skip
+    run = subprocess.run(
+        [sys.executable, "-B", "-I", "-S", "-c", script],
+        capture_output=True,
+        text=True,
+        env=env(PEP660_STATIC_DEBUG="1"),
+        check=False,
+    )
     assert run.returncode == 0 and run.stderr == ""
     assert "plate" in overlay(sp)  # rebuilt at exit, before any other start
 
@@ -147,7 +174,9 @@ def test_concurrent_starts(tmp_path: Path) -> None:
     setuptools(sp, "pnew", {"pnew": f"{tmp_path}/repo/psix"})
     script = "import sys; sys.path.insert(0, sys.argv[2]); import site; site.addsitedir(sys.argv[1])"
     cmd = [sys.executable, "-B", "-I", "-S", "-c", script, str(sp), str(SRC)]
-    procs = [subprocess.Popen(cmd, stderr=subprocess.PIPE, text=True, env=env(PEP660_STATIC_DEBUG="1")) for _ in range(8)]
+    procs = [
+        subprocess.Popen(cmd, stderr=subprocess.PIPE, text=True, env=env(PEP660_STATIC_DEBUG="1")) for _ in range(8)
+    ]
     for p in procs:
         _, err = p.communicate()
         assert p.returncode == 0 and err == ""
@@ -243,6 +272,11 @@ def test_command_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Non
     assert main(["clean", "--site", str(sp)]) == 0
     generated = {"01_pep660_static.pth", "_pep660_static", "_pep660_static.d"}
     assert not generated & set(os.listdir(sp))
-    run = subprocess.run([sys.executable, "-m", "pep660_static", "--site", str(sp)], capture_output=True, text=True,
-                         env=env(PYTHONPATH=str(SRC)))  # fmt: skip
+    run = subprocess.run(
+        [sys.executable, "-m", "pep660_static", "--site", str(sp)],
+        capture_output=True,
+        text=True,
+        env=env(PYTHONPATH=str(SRC)),
+        check=False,
+    )
     assert run.returncode == 0 and "state: stale" in run.stdout

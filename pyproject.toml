@@ -33,6 +33,17 @@ packages = ["src/pep660_static"]
 "src/00_pep660_static.pth" = "00_pep660_static.pth"
 "src/00_pep660_static.start" = "00_pep660_static.start"
 
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint.per-file-ignores]
+# the startup hook runs in every Python start: whatever fails there must never stop Python
+"src/pep660_static/_startup.py" = ["BLE001"]
+# the integration runner records any failure of a case and goes on with the next one
+"tests/integration/run.py" = ["BLE001"]
+
+[tool.ruff.format]
+
 [tool.mypy]
 strict = true
 python_version = "3.11"

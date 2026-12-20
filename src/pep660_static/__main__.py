@@ -53,8 +53,9 @@ def _outside(args: argparse.Namespace, tool: list[str]) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="pep660-static", description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)  # fmt: skip
+    parser = argparse.ArgumentParser(
+        prog="pep660-static", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("command", nargs="?", default="status", choices=["status", "refresh", "clean", "path", "run"])
     parser.add_argument("--site", default=sysconfig.get_path("purelib"), help="site-packages folder")
     parser.add_argument("--python", help="target interpreter or venv (path, run)")

@@ -13,12 +13,13 @@ from pathlib import Path
 
 import pytest
 from conftest import UV, install, venv
+from env import checker_bin, ensure_checkers
 from support import ROOT, SRC, env, files, setuptools, snapshot, venv_python, venv_site
 
 from pep660_static import __main__, links, outside
 from pep660_static._startup import DATA
 
-TOOLS = ROOT / "tests/integration/.tools/checkers-newest/bin"  # installed by the integration tests
+TOOLS = checker_bin("newest")
 
 
 def cli(*args: str, cwd: Path | None = None, **extra: str) -> subprocess.CompletedProcess[str]:
@@ -283,9 +284,16 @@ def test_command_lines(target: Path, tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert cmd == ["mypy", "--python-executable", py, "app.py"] and e["PYTHONPATH"].startswith(before)
 
 
-# ---- the real tools (the newest set of tests/integration/tools.toml; skipped without them) -------
+# ---- the real tools: the newest set of tests/integration/tools.toml ------------------------------
 
-tools = pytest.mark.skipif(not TOOLS.is_dir(), reason="run the integration tests once to install the tools")
+
+@pytest.fixture(scope="session")
+def checkers() -> Path:
+    """Installed on first use and kept in tests/integration/.tools/ for the next runs."""
+    return ensure_checkers("newest")
+
+
+tools = pytest.mark.usefixtures("checkers")
 
 
 @tools

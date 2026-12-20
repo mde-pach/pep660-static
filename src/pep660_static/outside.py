@@ -120,15 +120,15 @@ def _info(python: str) -> dict[str, Any]:
         pass
     cmd = [python, "-S", "-E", "-s", "-c", INFO]
     try:
-        info = json.loads(subprocess.run(cmd, capture_output=True, text=True, check=True).stdout)
+        answers: dict[str, Any] = json.loads(subprocess.run(cmd, capture_output=True, text=True, check=True).stdout)
     except (OSError, ValueError, subprocess.CalledProcessError) as e:
         raise NoEnvironment(f"{python} does not run: {e}") from None
     try:
         os.makedirs(os.path.dirname(saved), exist_ok=True)
-        links.write(saved, json.dumps({"stamp": stamp, "info": info}))
+        links.write(saved, json.dumps({"stamp": stamp, "info": answers}))
     except OSError:
         pass  # no cache: asked again next time
-    return info
+    return answers
 
 
 def folders(python: str) -> list[str]:

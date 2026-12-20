@@ -58,14 +58,19 @@ def checker_sets() -> dict[str, dict[str, str]]:
     return sets
 
 
+def _bin(folder: Path) -> Path:
+    """A venv's scripts folder."""
+    return folder / ("Scripts" if os.name == "nt" else "bin")
+
+
 def checker_bin(name: str) -> Path:
-    return TOOLS / f"checkers-{name}" / "bin"
+    return _bin(TOOLS / f"checkers-{name}")
 
 
 def _venv(folder: Path, packages: list[str]) -> None:
     """A venv holding exactly `packages`, rebuilt when the list changes."""
     stamp = folder / "pinned.txt"
-    python = folder / "bin" / "python"
+    python = _bin(folder) / ("python.exe" if os.name == "nt" else "python")
     if stamp.is_file() and stamp.read_text() == "\n".join(packages) and python.exists() and subprocess.run(
             [str(python), "-c", ""], capture_output=True).returncode == 0:  # restored from a cache: still usable
         return
@@ -84,8 +89,15 @@ def ensure_tools(sets: list[str]) -> None:
     os.environ.setdefault("PYRIGHT_PYTHON_CACHE_DIR", str(TOOLS / "pyright-cache"))
     _venv(TOOLS / "installers", [f"{k}=={v}" for k, v in CONFIG["installers"].items()])
     for name in sets:
-        _venv(checker_bin(name).parent, [f"{k}=={v}" for k, v in checker_sets()[name].items()])
-        subprocess.run([str(checker_bin(name) / "pyright"), "--version"], check=True, capture_output=True)
+        ensure_checkers(name)
+
+
+def ensure_checkers(name: str) -> Path:
+    """One checker set of tools.toml, installed once and kept in .tools/; returns its scripts folder."""
+    os.environ.setdefault("PYRIGHT_PYTHON_CACHE_DIR", str(TOOLS / "pyright-cache"))
+    _venv(checker_bin(name).parent, [f"{k}=={v}" for k, v in checker_sets()[name].items()])
+    subprocess.run([str(checker_bin(name) / "pyright"), "--version"], check=True, capture_output=True)
+    return checker_bin(name)
 
 
 def tool_versions(sets: list[str]) -> Json:

@@ -13,12 +13,12 @@ concurrency:
 
 jobs:
   build:
-    uses: mde-pach/kixit/.github/workflows/python-build.yml@1ac0bdc3cf314915d6fa8f7aa11962c90e05f7e3 # v0.2.0
+    uses: mde-pach/kixit/.github/workflows/python-build.yml@083e01ba12c77f2c214cea95ef090fb1a8ac85ed # v0.2.1
     permissions: {contents: read}
 
   prepare:
     needs: build
-    uses: mde-pach/kixit/.github/workflows/python-release.yml@1ac0bdc3cf314915d6fa8f7aa11962c90e05f7e3 # v0.2.0
+    uses: mde-pach/kixit/.github/workflows/python-release.yml@083e01ba12c77f2c214cea95ef090fb1a8ac85ed # v0.2.1
     permissions: {contents: read, checks: read}
     with:
       version: ${{ needs.build.outputs.version }}
